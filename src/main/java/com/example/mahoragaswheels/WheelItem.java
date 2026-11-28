@@ -36,18 +36,22 @@ public class WheelItem extends TrinketItem {
                 continue;
             }
             String phrase = e.name().isEmpty() ? cat.phrase : cat.phrase + " " + e.name();
-            int percent = Math.round(MahoragasWheels.CONFIG.resistance(e.stage()) * 100.0f);
+            int percent = Math.round(MahoragasWheels.CONFIG.resistance(e.active()) * 100.0f);
+            boolean lowered = e.active() < e.stage();
 
             String line;
             Formatting color;
             if (e.stage() >= WheelData.MAX_STAGE) {
-                line = "К " + phrase + ": завершено (" + percent + "%)";
-                color = Formatting.GOLD;
+                line = "К " + phrase + ": завершено, сейчас " + percent + "%";
+                color = lowered ? Formatting.YELLOW : Formatting.GOLD;
             } else {
                 float need = MahoragasWheels.CONFIG.requirement(e.stage());
                 line = String.format(Locale.ROOT, "К %s: этап %d/%d, %d%% (%.1f/%.0f)",
                         phrase, e.stage(), WheelData.MAIN_STAGES, percent, e.progress(), need);
-                color = Formatting.GRAY;
+                color = lowered ? Formatting.YELLOW : Formatting.GRAY;
+            }
+            if (lowered) {
+                line += " [выбран этап " + e.active() + "]";
             }
             tooltip.add(Text.literal(line).formatted(color));
         }

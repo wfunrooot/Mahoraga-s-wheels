@@ -24,6 +24,7 @@ public class MahoragasWheels implements ModInitializer {
     @Override
     public void onInitialize() {
         CONFIG = MahoragasConfig.load();
+        WheelNetworking.registerServer();
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(entries -> entries.add(WHEEL));
         LOGGER.info("Mahoraga's Wheels загружен");
     }

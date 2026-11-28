@@ -12,6 +12,9 @@
   "entrypoints": {
     "main": [
       "com.example.mahoragaswheels.MahoragasWheels"
+    ],
+    "client": [
+      "com.example.mahoragaswheels.client.MahoragasWheelsClient"
     ]
   },
   "mixins": [

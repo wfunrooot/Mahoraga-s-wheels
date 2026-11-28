@@ -17,6 +17,8 @@ public class MahoragasConfig {
     public float finalDamage = 300.0f;
     /** Сопротивление (%) для количества пройденных этапов 0..9 (9 = финал пройден). */
     public int[] resistancePercent = {0, 7, 14, 21, 28, 36, 42, 50, 90, 100};
+    /** Считать ли урон в прогресс, пока в меню выбран этап ниже достигнутого. */
+    public boolean countProgressWhenLowered = false;
 
     public float requirement(int completedStages) {
         if (completedStages < WheelData.MAIN_STAGES) {

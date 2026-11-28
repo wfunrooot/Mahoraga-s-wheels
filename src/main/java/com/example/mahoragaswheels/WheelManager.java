@@ -34,7 +34,7 @@ public final class WheelManager {
         return equipped.get(0).getRight();
     }
 
-    /** Уменьшает входящий урон по текущему этапу адаптации. */
+    /** Уменьшает входящий урон по выбранному в меню этапу адаптации. */
     public static float reduceDamage(ServerPlayerEntity player, DamageSource source, float amount) {
         if (amount <= 0.0f) {
             return amount;
@@ -47,8 +47,8 @@ public final class WheelManager {
         if (r == null) {
             return amount;
         }
-        int stage = WheelData.getStage(wheel, r.key());
-        return amount * (1.0f - MahoragasWheels.CONFIG.resistance(stage));
+        int active = WheelData.getActive(wheel, r.key());
+        return amount * (1.0f - MahoragasWheels.CONFIG.resistance(active));
     }
 
     /** Засчитывает реально потерянное здоровье (после сопротивления колеса). */
@@ -68,6 +68,11 @@ public final class WheelManager {
         String key = r.key();
         int stage = WheelData.getStage(wheel, key);
         if (stage >= WheelData.MAX_STAGE) {
+            return;
+        }
+        // Пока выбран этап ниже достигнутого, прогресс стоит на месте (если не включено в конфиге)
+        int active = WheelData.getActive(wheel, key);
+        if (active < stage && !MahoragasWheels.CONFIG.countProgressWhenLowered) {
             return;
         }
 
