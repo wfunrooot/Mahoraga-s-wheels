@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "com.example.mahoragaswheels.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "PlayerEntityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

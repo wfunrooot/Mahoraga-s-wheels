@@ -1,0 +1,51 @@
+package com.example.mahoragaswheels;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
+
+/** JSON-конфиг: config/mahoragas_wheels.json */
+public class MahoragasConfig {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    /** Сколько единиц здоровья (1 сердце = 2) нужно потерять для одного из 8 основных этапов. */
+    public float stageDamage = 180.0f;
+    /** Сколько нужно для финального этапа. */
+    public float finalDamage = 300.0f;
+    /** Сопротивление (%) для количества пройденных этапов 0..9 (9 = финал пройден). */
+    public int[] resistancePercent = {0, 7, 14, 21, 28, 36, 42, 50, 90, 100};
+
+    public float requirement(int completedStages) {
+        if (completedStages < WheelData.MAIN_STAGES) {
+            return stageDamage;
+        }
+        return finalDamage;
+    }
+
+    /** Доля поглощаемого урона от 0.0 до 1.0 */
+    public float resistance(int completedStages) {
+        int i = Math.max(0, Math.min(completedStages, resistancePercent.length - 1));
+        return Math.max(0, Math.min(100, resistancePercent[i])) / 100.0f;
+    }
+
+    public static MahoragasConfig load() {
+        Path path = FabricLoader.getInstance().getConfigDir().resolve("mahoragas_wheels.json");
+        try {
+            if (Files.exists(path)) {
+                MahoragasConfig cfg = GSON.fromJson(Files.readString(path), MahoragasConfig.class);
+                if (cfg != null && cfg.resistancePercent != null && cfg.resistancePercent.length > 0) {
+                    return cfg;
+                }
+            }
+            MahoragasConfig cfg = new MahoragasConfig();
+            Files.writeString(path, GSON.toJson(cfg));
+            return cfg;
+        } catch (IOException | RuntimeException e) {
+            MahoragasWheels.LOGGER.error("Не удалось прочитать конфиг, используются значения по умолчанию", e);
+            return new MahoragasConfig();
+        }
+    }
+}

@@ -1,0 +1,104 @@
+package com.example.mahoragaswheels;
+
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.player.PlayerInventory;
+import net.minecraft.item.ItemStack;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+import org.jetbrains.annotations.Nullable;
+
+/** Основная логика: поиск колеса, сопротивление, подсчёт урона, уведомления. */
+public final class WheelManager {
+    private WheelManager() {}
+
+    /**
+     * Пока колесо работает, если лежит в любом слоте инвентаря.
+     * Когда добавим отдельную ячейку, поменяем только этот метод.
+     */
+    @Nullable
+    public static ItemStack findWheel(PlayerEntity player) {
+        PlayerInventory inv = player.getInventory();
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack s = inv.getStack(i);
+            if (s.isOf(MahoragasWheels.WHEEL)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /** Уменьшает входящий урон по текущему этапу адаптации. */
+    public static float reduceDamage(ServerPlayerEntity player, DamageSource source, float amount) {
+        if (amount <= 0.0f) {
+            return amount;
+        }
+        ItemStack wheel = findWheel(player);
+        if (wheel == null) {
+            return amount;
+        }
+        DamageCategory.Result r = DamageCategory.classify(source);
+        if (r == null) {
+            return amount;
+        }
+        int stage = WheelData.getStage(wheel, r.key());
+        return amount * (1.0f - MahoragasWheels.CONFIG.resistance(stage));
+    }
+
+    /** Засчитывает реально потерянное здоровье (после сопротивления колеса). */
+    public static void recordDamage(ServerPlayerEntity player, DamageSource source, float lost) {
+        if (lost <= 0.0f) {
+            return;
+        }
+        ItemStack wheel = findWheel(player);
+        if (wheel == null) {
+            return;
+        }
+        DamageCategory.Result r = DamageCategory.classify(source);
+        if (r == null) {
+            return;
+        }
+
+        String key = r.key();
+        int stage = WheelData.getStage(wheel, key);
+        if (stage >= WheelData.MAX_STAGE) {
+            return;
+        }
+
+        float need = MahoragasWheels.CONFIG.requirement(stage);
+        float progress = WheelData.getProgress(wheel, key) + lost;
+
+        if (progress >= need) {
+            progress -= need;
+            stage++;
+            WheelData.set(wheel, key, r.name(), stage, stage >= WheelData.MAX_STAGE ? 0.0f : progress);
+            notifyStage(player, r, stage);
+        } else {
+            WheelData.set(wheel, key, r.name(), stage, progress);
+        }
+    }
+
+    private static void notifyStage(ServerPlayerEntity player, DamageCategory.Result r, int stage) {
+        int percent = Math.round(MahoragasWheels.CONFIG.resistance(stage) * 100.0f);
+        Text title;
+        if (stage >= WheelData.MAX_STAGE) {
+            title = Text.literal("Адаптация к " + r.phrase() + " завершена!")
+                    .formatted(Formatting.GOLD, Formatting.BOLD);
+        } else if (stage == WheelData.MAIN_STAGES) {
+            title = Text.literal("Пройден этап " + stage + "/" + WheelData.MAIN_STAGES
+                    + " адаптации к " + r.phrase() + ". Колесо сделало полный оборот!")
+                    .formatted(Formatting.GOLD, Formatting.BOLD);
+        } else {
+            title = Text.literal("Пройден этап " + stage + "/" + WheelData.MAIN_STAGES
+                    + " адаптации к " + r.phrase())
+                    .formatted(Formatting.GOLD);
+        }
+        player.sendMessage(title, false);
+        player.sendMessage(Text.literal("Сопротивление: " + percent + "%").formatted(Formatting.YELLOW), false);
+        player.getWorld().playSound(null, player.getBlockPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+                SoundCategory.PLAYERS, 1.0F, 1.0F);
+    }
+}
