@@ -4,17 +4,24 @@
   "version": "0.1.0",
   "name": "Mahoraga's Wheels",
   "description": "Колесо Махораги: постепенная адаптация к получаемому урону.",
-  "authors": ["Andrey"],
+  "authors": [
+    "Andrey"
+  ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
-    "main": ["com.example.mahoragaswheels.MahoragasWheels"]
+    "main": [
+      "com.example.mahoragaswheels.MahoragasWheels"
+    ]
   },
-  "mixins": ["mahoragas_wheels.mixins.json"],
+  "mixins": [
+    "mahoragas_wheels.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.14.21",
     "minecraft": "~1.20.1",
     "java": ">=17",
-    "fabric-api": "*"
+    "fabric-api": "*",
+    "trinkets": ">=3.7.0"
   }
 }

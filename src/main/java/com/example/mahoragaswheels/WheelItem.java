@@ -1,16 +1,16 @@
 package com.example.mahoragaswheels;
 
+import dev.emi.trinkets.api.TrinketItem;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.item.TooltipContext;
-import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 
-public class WheelItem extends Item {
+public class WheelItem extends TrinketItem {
     public WheelItem(Settings settings) {
         super(settings);
     }

@@ -1,34 +1,37 @@
 package com.example.mahoragaswheels;
 
+import dev.emi.trinkets.api.SlotReference;
+import dev.emi.trinkets.api.TrinketComponent;
+import dev.emi.trinkets.api.TrinketsApi;
+import java.util.List;
+import java.util.Optional;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.Pair;
 import org.jetbrains.annotations.Nullable;
 
 /** Основная логика: поиск колеса, сопротивление, подсчёт урона, уведомления. */
 public final class WheelManager {
     private WheelManager() {}
 
-    /**
-     * Пока колесо работает, если лежит в любом слоте инвентаря.
-     * Когда добавим отдельную ячейку, поменяем только этот метод.
-     */
+    /** Колесо работает только когда надето в слот Trinkets (голова / колесо Махораги). */
     @Nullable
     public static ItemStack findWheel(PlayerEntity player) {
-        PlayerInventory inv = player.getInventory();
-        for (int i = 0; i < inv.size(); i++) {
-            ItemStack s = inv.getStack(i);
-            if (s.isOf(MahoragasWheels.WHEEL)) {
-                return s;
-            }
+        Optional<TrinketComponent> component = TrinketsApi.getTrinketComponent(player);
+        if (component.isEmpty()) {
+            return null;
         }
-        return null;
+        List<Pair<SlotReference, ItemStack>> equipped = component.get().getEquipped(MahoragasWheels.WHEEL);
+        if (equipped.isEmpty()) {
+            return null;
+        }
+        return equipped.get(0).getRight();
     }
 
     /** Уменьшает входящий урон по текущему этапу адаптации. */
