@@ -44,7 +44,11 @@ public class WheelTrinketRenderer implements TrinketRenderer {
         matrices.translate(0.0F, -MahoragasWheels.CONFIG.wheelHeight, MahoragasWheels.CONFIG.wheelOffsetBack);
         matrices.scale(MahoragasWheels.CONFIG.wheelDiameter, MahoragasWheels.CONFIG.wheelDiameter,
                 MahoragasWheels.CONFIG.wheelDiameter);
-        matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(angle));
+        // Кладём диск горизонтально, как нимб над головой
+        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(90.0F));
+        // Вращение вокруг оси диска: по часовой стрелке, если смотреть сверху
+        float direction = MahoragasWheels.CONFIG.wheelClockwise ? -1.0F : 1.0F;
+        matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(direction * angle));
 
         MinecraftClient.getInstance().getItemRenderer().renderItem(stack, ModelTransformationMode.NONE,
                 0xF000F0, OverlayTexture.DEFAULT_UV, matrices, vertexConsumers, entity.getWorld(), entity.getId());

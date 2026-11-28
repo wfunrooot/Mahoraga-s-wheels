@@ -26,11 +26,13 @@ public class MahoragasConfig {
     /** Диаметр колеса в блоках. */
     public float wheelDiameter = 2.0f;
     /** Высота центра колеса над центром головы (блоки). */
-    public float wheelHeight = 1.5f;
+    public float wheelHeight = 0.8f;
     /** Смещение назад от центра головы (блоки), отрицательное значение вперёд. */
     public float wheelOffsetBack = 0.3f;
     /** Скорость поворота колеса при смене этапа (градусов в секунду). */
     public float spinSpeedDegPerSecond = 120.0f;
+    /** true: колесо крутится по часовой (вид сверху), false: против часовой. */
+    public boolean wheelClockwise = true;
 
     public float requirement(int completedStages) {
         if (completedStages < WheelData.MAIN_STAGES) {
