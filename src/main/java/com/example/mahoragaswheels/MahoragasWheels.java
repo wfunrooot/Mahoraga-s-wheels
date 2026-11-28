@@ -1,11 +1,13 @@
 package com.example.mahoragaswheels;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemGroups;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Rarity;
 import org.slf4j.Logger;
@@ -25,6 +27,17 @@ public class MahoragasWheels implements ModInitializer {
     public void onInitialize() {
         CONFIG = MahoragasConfig.load();
         WheelNetworking.registerServer();
+        // Раз в 5 секунд напоминаем всем, на сколько повёрнуто колесо
+        // (чтобы новые зрители и зашедшие игроки видели правильный поворот)
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTicks() % 100 == 0) {
+                for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+                    if (WheelManager.findWheel(player) != null) {
+                        WheelNetworking.sendTurn(player);
+                    }
+                }
+            }
+        });
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(entries -> entries.add(WHEEL));
         LOGGER.info("Mahoraga's Wheels загружен");
     }

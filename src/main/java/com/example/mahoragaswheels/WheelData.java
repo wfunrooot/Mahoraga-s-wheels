@@ -94,6 +94,17 @@ public final class WheelData {
         }
     }
 
+    /** Сколько восьмых долей оборота сделало колесо (по 1 за основной этап, 8 за финальный). */
+    public static int getEighths(ItemStack stack) {
+        NbtCompound root = stack.getSubNbt(ROOT);
+        return root == null ? 0 : root.getInt("Eighths");
+    }
+
+    public static void addEighths(ItemStack stack, int n) {
+        NbtCompound root = stack.getOrCreateSubNbt(ROOT);
+        root.putInt("Eighths", root.getInt("Eighths") + n);
+    }
+
     public static List<Entry> entries(ItemStack stack) {
         List<Entry> list = new ArrayList<>();
         NbtCompound root = stack.getSubNbt(ROOT);

@@ -20,6 +20,18 @@ public class MahoragasConfig {
     /** Считать ли урон в прогресс, пока в меню выбран этап ниже достигнутого. */
     public boolean countProgressWhenLowered = false;
 
+    // --- Колесо над головой (клиент) ---
+    /** Показывать колесо над головой игрока. */
+    public boolean showWheel = true;
+    /** Диаметр колеса в блоках. */
+    public float wheelDiameter = 2.0f;
+    /** Высота центра колеса над центром головы (блоки). */
+    public float wheelHeight = 1.5f;
+    /** Смещение назад от центра головы (блоки), отрицательное значение вперёд. */
+    public float wheelOffsetBack = 0.3f;
+    /** Скорость поворота колеса при смене этапа (градусов в секунду). */
+    public float spinSpeedDegPerSecond = 120.0f;
+
     public float requirement(int completedStages) {
         if (completedStages < WheelData.MAIN_STAGES) {
             return stageDamage;

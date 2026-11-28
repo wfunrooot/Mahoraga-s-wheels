@@ -1,10 +1,13 @@
 package com.example.mahoragaswheels.client;
 
+import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelNetworking;
+import dev.emi.trinkets.api.client.TrinketRendererRegistry;
 import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.option.KeyBinding;
@@ -16,6 +19,17 @@ public class MahoragasWheelsClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        // Колесо над головой
+        TrinketRendererRegistry.registerRenderer(MahoragasWheels.WHEEL, new WheelTrinketRenderer());
+
+        ClientPlayNetworking.registerGlobalReceiver(WheelNetworking.TURN, (client, handler, buf, sender) -> {
+            int entityId = buf.readVarInt();
+            int eighths = buf.readVarInt();
+            client.execute(() -> WheelClientState.setEighths(entityId, eighths));
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> WheelClientState.clear());
+
+        // Меню
         OPEN_KEY = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.mahoragas_wheels.open_menu",
                 InputUtil.Type.KEYSYM,

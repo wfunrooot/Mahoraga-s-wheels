@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.PacketByteBuf;
@@ -21,6 +22,7 @@ public final class WheelNetworking {
     public static final Identifier OPEN_REQUEST = new Identifier(MahoragasWheels.MOD_ID, "open_request");
     public static final Identifier SET_STAGE = new Identifier(MahoragasWheels.MOD_ID, "set_stage");
     public static final Identifier SYNC = new Identifier(MahoragasWheels.MOD_ID, "sync");
+    public static final Identifier TURN = new Identifier(MahoragasWheels.MOD_ID, "turn");
 
     private WheelNetworking() {}
 
@@ -68,6 +70,26 @@ public final class WheelNetworking {
             buf.writeVarInt(e.percent());
         }
         ServerPlayNetworking.send(player, SYNC, buf);
+    }
+
+    /** Сообщает владельцу и всем, кто его видит, сколько восьмых долей оборота сделало колесо. */
+    public static void sendTurn(ServerPlayerEntity wearer) {
+        ItemStack wheel = WheelManager.findWheel(wearer);
+        if (wheel == null) {
+            return;
+        }
+        int eighths = WheelData.getEighths(wheel);
+        ServerPlayNetworking.send(wearer, TURN, turnPacket(wearer.getId(), eighths));
+        for (ServerPlayerEntity other : PlayerLookup.tracking(wearer)) {
+            ServerPlayNetworking.send(other, TURN, turnPacket(wearer.getId(), eighths));
+        }
+    }
+
+    private static PacketByteBuf turnPacket(int entityId, int eighths) {
+        PacketByteBuf buf = PacketByteBufs.create();
+        buf.writeVarInt(entityId);
+        buf.writeVarInt(eighths);
+        return buf;
     }
 
     private static List<EntryView> buildEntries(ItemStack wheel) {
