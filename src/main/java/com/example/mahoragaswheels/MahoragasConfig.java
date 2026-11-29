@@ -43,6 +43,8 @@ public class MahoragasConfig {
     public float notificationScale = 1.0f;
     /** Дублировать сообщение о пройденном этапе в чат (сервер). */
     public boolean sendChatMessages = true;
+    /** Радиус (в блоках), в котором другие игроки слышат поворот колеса. 0 = не слышат (сервер). */
+    public float wheelSoundRadius = 32.0f;
 
     public float requirement(int completedStages) {
         if (completedStages < WheelData.MAIN_STAGES) {

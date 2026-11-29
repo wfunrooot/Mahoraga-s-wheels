@@ -114,5 +114,15 @@ public final class WheelManager {
         WheelNetworking.sendStageNotice(player, r.phrase(), stage, fromPercent, percent);
         player.getWorld().playSound(null, player.getBlockPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
                 SoundCategory.PLAYERS, 1.0F, 1.0F);
+
+        // Остальные игроки рядом слышат поворот колеса (сам владелец слышит его в уведомлении).
+        // Громкость выше 1.0 расширяет радиус: 16 блоков на каждую единицу.
+        float radius = MahoragasWheels.CONFIG.wheelSoundRadius;
+        if (radius > 0.0F) {
+            player.getWorld().playSound(player, player.getX(), player.getY() + 1.0, player.getZ(),
+                    stage >= WheelData.MAX_STAGE ? MahoragasWheels.WHEEL_TURN_FINAL_WORLD
+                            : MahoragasWheels.WHEEL_TURN_WORLD,
+                    SoundCategory.PLAYERS, Math.max(1.0F, radius / 16.0F), 1.0F);
+        }
     }
 }

@@ -36,6 +36,8 @@ public class MahoragasWheels implements ModInitializer {
 
     public static final SoundEvent WHEEL_TURN = registerSound("wheel_turn");
     public static final SoundEvent WHEEL_TURN_FINAL = registerSound("wheel_turn_final");
+    public static final SoundEvent WHEEL_TURN_WORLD = registerSound("wheel_turn_world");
+    public static final SoundEvent WHEEL_TURN_FINAL_WORLD = registerSound("wheel_turn_final_world");
 
     private static SoundEvent registerSound(String name) {
         Identifier id = new Identifier(MOD_ID, name);
