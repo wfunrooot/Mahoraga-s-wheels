@@ -106,8 +106,12 @@ public final class WheelManager {
                     + " адаптации к " + r.phrase())
                     .formatted(Formatting.GOLD);
         }
-        player.sendMessage(title, false);
-        player.sendMessage(Text.literal("Сопротивление: " + percent + "%").formatted(Formatting.YELLOW), false);
+        if (MahoragasWheels.CONFIG.sendChatMessages) {
+            player.sendMessage(title, false);
+            player.sendMessage(Text.literal("Сопротивление: " + percent + "%").formatted(Formatting.YELLOW), false);
+        }
+        int fromPercent = Math.round(MahoragasWheels.CONFIG.resistance(stage - 1) * 100.0f);
+        WheelNetworking.sendStageNotice(player, r.phrase(), stage, fromPercent, percent);
         player.getWorld().playSound(null, player.getBlockPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
                 SoundCategory.PLAYERS, 1.0F, 1.0F);
     }

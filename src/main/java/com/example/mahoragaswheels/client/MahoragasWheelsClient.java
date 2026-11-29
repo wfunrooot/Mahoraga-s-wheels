@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
@@ -28,6 +29,16 @@ public class MahoragasWheelsClient implements ClientModInitializer {
             client.execute(() -> WheelClientState.setEighths(entityId, eighths));
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> WheelClientState.clear());
+
+        // Уведомление о пройденном этапе
+        HudRenderCallback.EVENT.register(StageNotification::render);
+        ClientPlayNetworking.registerGlobalReceiver(WheelNetworking.STAGE_NOTICE, (client, handler, buf, sender) -> {
+            String phrase = buf.readString(256);
+            int stage = buf.readVarInt();
+            int from = buf.readVarInt();
+            int to = buf.readVarInt();
+            client.execute(() -> StageNotification.show(phrase, stage, from, to));
+        });
 
         // Меню
         OPEN_KEY = KeyBindingHelper.registerKeyBinding(new KeyBinding(

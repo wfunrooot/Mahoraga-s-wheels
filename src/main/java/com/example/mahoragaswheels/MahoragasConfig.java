@@ -36,6 +36,14 @@ public class MahoragasConfig {
     /** true: колесо крутится по часовой (вид сверху), false: против часовой. */
     public boolean wheelClockwise = true;
 
+    // --- Уведомление о пройденном этапе ---
+    /** Показывать на экране уведомление с колесом (клиент). */
+    public boolean showStageNotification = true;
+    /** Размер уведомления (клиент), от 0.5 до 2.0. */
+    public float notificationScale = 1.0f;
+    /** Дублировать сообщение о пройденном этапе в чат (сервер). */
+    public boolean sendChatMessages = true;
+
     public float requirement(int completedStages) {
         if (completedStages < WheelData.MAIN_STAGES) {
             return stageDamage;

@@ -23,6 +23,7 @@ public final class WheelNetworking {
     public static final Identifier SET_STAGE = new Identifier(MahoragasWheels.MOD_ID, "set_stage");
     public static final Identifier SYNC = new Identifier(MahoragasWheels.MOD_ID, "sync");
     public static final Identifier TURN = new Identifier(MahoragasWheels.MOD_ID, "turn");
+    public static final Identifier STAGE_NOTICE = new Identifier(MahoragasWheels.MOD_ID, "stage_notice");
 
     private WheelNetworking() {}
 
@@ -90,6 +91,16 @@ public final class WheelNetworking {
         buf.writeVarInt(entityId);
         buf.writeVarInt(eighths);
         return buf;
+    }
+
+    /** Уведомление на экран: фраза («огню»), достигнутый этап и сопротивление было и стало (%). */
+    public static void sendStageNotice(ServerPlayerEntity player, String phrase, int stage, int fromPercent, int toPercent) {
+        PacketByteBuf buf = PacketByteBufs.create();
+        buf.writeString(phrase);
+        buf.writeVarInt(stage);
+        buf.writeVarInt(fromPercent);
+        buf.writeVarInt(toPercent);
+        ServerPlayNetworking.send(player, STAGE_NOTICE, buf);
     }
 
     private static List<EntryView> buildEntries(ItemStack wheel) {
