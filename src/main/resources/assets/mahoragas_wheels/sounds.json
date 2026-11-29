@@ -1,0 +1,10 @@
+{
+  "wheel_turn": {
+    "sounds": [ { "name": "mahoragas_wheels:wheel_turn", "volume": 0.9 } ],
+    "subtitle": "subtitles.mahoragas_wheels.wheel_turn"
+  },
+  "wheel_turn_final": {
+    "sounds": [ { "name": "mahoragas_wheels:wheel_turn_final", "volume": 0.9 } ],
+    "subtitle": "subtitles.mahoragas_wheels.wheel_turn"
+  }
+}

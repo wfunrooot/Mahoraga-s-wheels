@@ -5,6 +5,7 @@ import com.example.mahoragaswheels.WheelData;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -28,6 +29,7 @@ public final class StageNotification {
     private static int fromPercent;
     private static int toPercent;
     private static long startMs = -1;
+    private static boolean turnSoundPlayed;
 
     private StageNotification() {}
 
@@ -37,6 +39,7 @@ public final class StageNotification {
         StageNotification.fromPercent = fromPercent;
         StageNotification.toPercent = toPercent;
         StageNotification.startMs = System.currentTimeMillis();
+        StageNotification.turnSoundPlayed = false;
     }
 
     private static float clamp01(float v) {
@@ -63,6 +66,13 @@ public final class StageNotification {
 
         boolean fin = stage >= WheelData.MAX_STAGE;
         long rotateMs = fin ? 1500 : 900;
+
+        // Звук поворота колеса строго в момент, когда оно начинает вращаться
+        if (!turnSoundPlayed && t >= ROTATE_START_MS) {
+            turnSoundPlayed = true;
+            mc.getSoundManager().play(PositionedSoundInstance.master(
+                    fin ? MahoragasWheels.WHEEL_TURN_FINAL : MahoragasWheels.WHEEL_TURN, 1.0F, 1.0F));
+        }
 
         float appear = clamp01(t / (float) APPEAR_MS);
         float fadeOut = t > FADE_START_MS ? 1.0f - (t - FADE_START_MS) / (float) FADE_MS : 1.0f;

@@ -8,6 +8,7 @@ import net.minecraft.item.ItemGroups;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.sound.SoundEvent;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Rarity;
 import org.slf4j.Logger;
@@ -32,6 +33,14 @@ public class MahoragasWheels implements ModInitializer {
     public static final Item DHARMA_CROSSBAR = Registry.register(Registries.ITEM,
             new Identifier(MOD_ID, "dharma_wheel_crossbar"),
             new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
+
+    public static final SoundEvent WHEEL_TURN = registerSound("wheel_turn");
+    public static final SoundEvent WHEEL_TURN_FINAL = registerSound("wheel_turn_final");
+
+    private static SoundEvent registerSound(String name) {
+        Identifier id = new Identifier(MOD_ID, name);
+        return Registry.register(Registries.SOUND_EVENT, id, SoundEvent.of(id));
+    }
 
     public static MahoragasConfig CONFIG;
 
