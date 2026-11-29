@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "mahoragas_wheels:item/dharma_wheel_crossbar"
+  }
+}

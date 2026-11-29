@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "GIG",
+    "ISI",
+    "GIG"
+  ],
+  "key": {
+    "G": { "item": "minecraft:gold_nugget" },
+    "I": { "item": "minecraft:gold_ingot" },
+    "S": { "item": "minecraft:nether_star" }
+  },
+  "result": { "item": "mahoragas_wheels:dharma_wheel_crossbar_blank", "count": 1 }
+}

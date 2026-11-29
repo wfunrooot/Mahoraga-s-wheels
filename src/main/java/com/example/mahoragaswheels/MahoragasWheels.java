@@ -21,6 +21,18 @@ public class MahoragasWheels implements ModInitializer {
             new Identifier(MOD_ID, "mahoraga_wheel"),
             new WheelItem(new Item.Settings().maxCount(1).rarity(Rarity.EPIC).fireproof()));
 
+    public static final Item DHARMA_ORB = Registry.register(Registries.ITEM,
+            new Identifier(MOD_ID, "dharma_wheel_orb"),
+            new Item(new Item.Settings().maxCount(16).rarity(Rarity.UNCOMMON).fireproof()));
+
+    public static final Item DHARMA_CROSSBAR_BLANK = Registry.register(Registries.ITEM,
+            new Identifier(MOD_ID, "dharma_wheel_crossbar_blank"),
+            new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
+
+    public static final Item DHARMA_CROSSBAR = Registry.register(Registries.ITEM,
+            new Identifier(MOD_ID, "dharma_wheel_crossbar"),
+            new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
+
     public static MahoragasConfig CONFIG;
 
     @Override
@@ -39,6 +51,11 @@ public class MahoragasWheels implements ModInitializer {
             }
         });
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS).register(entries -> entries.add(WHEEL));
+        ItemGroupEvents.modifyEntriesEvent(ItemGroups.INGREDIENTS).register(entries -> {
+            entries.add(DHARMA_ORB);
+            entries.add(DHARMA_CROSSBAR_BLANK);
+            entries.add(DHARMA_CROSSBAR);
+        });
         LOGGER.info("Mahoraga's Wheels загружен");
     }
 }

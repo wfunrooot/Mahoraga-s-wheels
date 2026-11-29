@@ -1,6 +1,9 @@
 {
-  "item.mahoragas_wheels.mahoraga_wheel": "Колесо Махораги",
-  "trinkets.slot.head.mahoraga_wheel": "Колесо Махораги",
+  "item.mahoragas_wheels.mahoraga_wheel": "Колесо Дхармы Махораги",
+  "item.mahoragas_wheels.dharma_wheel_orb": "Шар колеса Дхармы",
+  "item.mahoragas_wheels.dharma_wheel_crossbar_blank": "Заготовка крестовины колеса Дхармы",
+  "item.mahoragas_wheels.dharma_wheel_crossbar": "Крестовина колеса Дхармы",
+  "trinkets.slot.head.mahoraga_wheel": "Колесо Дхармы",
   "key.mahoragas_wheels.open_menu": "Открыть меню Колеса Махораги",
   "key.categories.mahoragas_wheels": "Колесо Махораги"
 }

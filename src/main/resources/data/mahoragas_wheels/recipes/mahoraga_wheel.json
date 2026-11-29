@@ -2,13 +2,13 @@
   "type": "minecraft:crafting_shaped",
   "category": "equipment",
   "pattern": [
-    "NNN",
-    "NSN",
-    "NNN"
+    "OOO",
+    "OCO",
+    "OOO"
   ],
   "key": {
-    "N": { "item": "minecraft:netherite_block" },
-    "S": { "item": "minecraft:nether_star" }
+    "O": { "item": "mahoragas_wheels:dharma_wheel_orb" },
+    "C": { "item": "mahoragas_wheels:dharma_wheel_crossbar" }
   },
   "result": { "item": "mahoragas_wheels:mahoraga_wheel", "count": 1 }
 }

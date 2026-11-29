@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:smithing_transform",
+  "template": { "item": "minecraft:netherite_upgrade_smithing_template" },
+  "base": { "item": "mahoragas_wheels:dharma_wheel_crossbar_blank" },
+  "addition": { "item": "minecraft:netherite_ingot" },
+  "result": { "item": "mahoragas_wheels:dharma_wheel_crossbar", "count": 1 }
+}
