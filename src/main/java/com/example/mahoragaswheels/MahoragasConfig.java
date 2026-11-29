@@ -27,8 +27,10 @@ public class MahoragasConfig {
     public float wheelDiameter = 2.0f;
     /** Высота центра колеса над центром головы (блоки). */
     public float wheelHeight = 0.8f;
-    /** Смещение назад от центра головы (блоки), отрицательное значение вперёд. */
-    public float wheelOffsetBack = 0.3f;
+    /** Сдвиг нимба вперёд от центра головы (блоки), отрицательное значение назад. */
+    public float wheelShiftForward = 0.0f;
+    /** true: нимб наклоняется вместе с головой (как обычные аксессуары), false: остаётся горизонтальным. */
+    public boolean wheelFollowHeadTilt = false;
     /** Скорость поворота колеса при смене этапа (градусов в секунду). */
     public float spinSpeedDegPerSecond = 120.0f;
     /** true: колесо крутится по часовой (вид сверху), false: против часовой. */
