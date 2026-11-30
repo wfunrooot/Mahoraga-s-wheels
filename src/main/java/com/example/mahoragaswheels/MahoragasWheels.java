@@ -50,6 +50,7 @@ public class MahoragasWheels implements ModInitializer {
     public void onInitialize() {
         CONFIG = MahoragasConfig.load();
         WheelNetworking.registerServer();
+        WheelAdvancements.register();
         ElytraSlot.register();
         ServerTickEvents.END_SERVER_TICK.register(WheelSlotVisibility::tick);
         // Раз в 5 секунд напоминаем всем, на сколько повёрнуто колесо

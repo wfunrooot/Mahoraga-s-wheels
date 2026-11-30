@@ -1,0 +1,32 @@
+{
+  "display": {
+    "icon": {
+      "item": "mahoragas_wheels:mahoraga_wheel"
+    },
+    "title": {
+      "translate": "advancements.mahoragas_wheels.root.title"
+    },
+    "description": {
+      "translate": "advancements.mahoragas_wheels.root.description"
+    },
+    "background": "minecraft:textures/block/deepslate_tiles.png",
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "wheel": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "mahoragas_wheels:mahoraga_wheel"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

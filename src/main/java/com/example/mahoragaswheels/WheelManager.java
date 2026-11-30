@@ -83,6 +83,9 @@ public final class WheelManager {
             stage++;
             WheelData.set(wheel, key, r.name(), stage, stage >= WheelData.MAX_STAGE ? 0.0f : progress);
             WheelData.addEighths(wheel, stage >= WheelData.MAX_STAGE ? WheelData.MAIN_STAGES : 1);
+            if (stage == 1 || stage == WheelData.MAX_STAGE) {
+                WheelAdvancements.syncFromWheel(player, wheel);
+            }
             notifyStage(player, r, stage);
             WheelNetworking.sendTurn(player);
         } else {

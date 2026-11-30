@@ -1,0 +1,23 @@
+{
+  "parent": "mahoragas_wheels:first_turn",
+  "display": {
+    "icon": {
+      "item": "minecraft:iron_sword"
+    },
+    "title": {
+      "translate": "advancements.mahoragas_wheels.adaptation.mobs.title"
+    },
+    "description": {
+      "translate": "advancements.mahoragas_wheels.adaptation.mobs.description"
+    },
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "wheel": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

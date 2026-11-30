@@ -1,0 +1,23 @@
+{
+  "parent": "mahoragas_wheels:first_turn",
+  "display": {
+    "icon": {
+      "item": "mahoragas_wheels:mahoraga_wheel"
+    },
+    "title": {
+      "translate": "advancements.mahoragas_wheels.mastery.title"
+    },
+    "description": {
+      "translate": "advancements.mahoragas_wheels.mastery.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "wheel": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

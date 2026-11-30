@@ -1,10 +1,13 @@
 package com.example.mahoragaswheels;
 
+import dev.emi.trinkets.api.SlotReference;
 import dev.emi.trinkets.api.TrinketItem;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.item.TooltipContext;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.world.World;
@@ -13,6 +16,14 @@ import org.jetbrains.annotations.Nullable;
 public class WheelItem extends TrinketItem {
     public WheelItem(Settings settings) {
         super(settings);
+    }
+
+    @Override
+    public void onEquip(ItemStack stack, SlotReference slot, LivingEntity entity) {
+        super.onEquip(stack, slot, entity);
+        if (entity instanceof ServerPlayerEntity player) {
+            WheelAdvancements.syncFromWheel(player, stack);
+        }
     }
 
     @Override

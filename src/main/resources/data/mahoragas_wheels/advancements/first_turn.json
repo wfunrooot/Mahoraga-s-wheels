@@ -1,0 +1,23 @@
+{
+  "parent": "mahoragas_wheels:root",
+  "display": {
+    "icon": {
+      "item": "mahoragas_wheels:dharma_wheel_crossbar"
+    },
+    "title": {
+      "translate": "advancements.mahoragas_wheels.first_turn.title"
+    },
+    "description": {
+      "translate": "advancements.mahoragas_wheels.first_turn.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": false
+  },
+  "criteria": {
+    "wheel": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}
