@@ -27,7 +27,7 @@ public final class WheelNetworking {
 
     private WheelNetworking() {}
 
-    public record EntryView(String key, String label, int stage, int active, int percent) {}
+    public record EntryView(String key, String label, int stage, int active, int percent, int progressPercent) {}
 
     public static void registerServer() {
         ServerPlayNetworking.registerGlobalReceiver(OPEN_REQUEST, (server, player, handler, buf, sender) ->
@@ -70,6 +70,10 @@ public final class WheelNetworking {
             buf.writeVarInt(e.active());
             buf.writeVarInt(e.percent());
         }
+        // Keep the original entry layout readable by older clients.
+        for (EntryView e : list) {
+            buf.writeByte(e.progressPercent());
+        }
         ServerPlayNetworking.send(player, SYNC, buf);
     }
 
@@ -106,7 +110,7 @@ public final class WheelNetworking {
     private static List<EntryView> buildEntries(ItemStack wheel) {
         List<EntryView> list = new ArrayList<>();
         for (WheelData.Entry e : WheelData.entries(wheel)) {
-            if (e.stage() <= 0) {
+            if (e.stage() <= 0 && e.progress() <= 0.0f) {
                 continue;
             }
             String idPart = e.key().contains(":") ? e.key().substring(0, e.key().indexOf(':')) : e.key();
@@ -116,7 +120,12 @@ public final class WheelNetworking {
             }
             String label = "К " + (e.name().isEmpty() ? cat.phrase : cat.phrase + " " + e.name());
             int percent = Math.round(MahoragasWheels.CONFIG.resistance(e.active()) * 100.0f);
-            list.add(new EntryView(e.key(), label, e.stage(), e.active(), percent));
+            int progress = 100;
+            if (e.stage() < WheelData.MAX_STAGE) {
+                float fraction = e.progress() / MahoragasWheels.CONFIG.requirement(e.stage());
+                progress = (int) (100.0f * Math.max(0.0f, Math.min(1.0f, fraction)));
+            }
+            list.add(new EntryView(e.key(), label, e.stage(), e.active(), percent, progress));
         }
         list.sort(Comparator.comparing(EntryView::label));
         return list;
@@ -128,7 +137,15 @@ public final class WheelNetworking {
         List<EntryView> list = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             list.add(new EntryView(buf.readString(128), buf.readString(256),
-                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt()));
+                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), -1));
+        }
+        // Older servers send no progress data.
+        if (n > 0 && buf.readableBytes() == n) {
+            for (int i = 0; i < n; i++) {
+                EntryView e = list.get(i);
+                list.set(i, new EntryView(e.key(), e.label(), e.stage(), e.active(), e.percent(),
+                        buf.readUnsignedByte()));
+            }
         }
         return list;
     }

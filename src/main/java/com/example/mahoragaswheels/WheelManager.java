@@ -10,7 +10,6 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Pair;
@@ -112,8 +111,6 @@ public final class WheelManager {
         }
         int fromPercent = Math.round(MahoragasWheels.CONFIG.resistance(stage - 1) * 100.0f);
         WheelNetworking.sendStageNotice(player, r.phrase(), stage, fromPercent, percent);
-        player.getWorld().playSound(null, player.getBlockPos(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
-                SoundCategory.PLAYERS, 1.0F, 1.0F);
 
         // Остальные игроки рядом слышат поворот колеса (сам владелец слышит его в уведомлении).
         // Громкость выше 1.0 расширяет радиус: 16 блоков на каждую единицу.

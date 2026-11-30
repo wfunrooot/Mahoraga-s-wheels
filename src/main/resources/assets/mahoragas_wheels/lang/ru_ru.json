@@ -7,5 +7,20 @@
   "key.mahoragas_wheels.open_menu": "Открыть меню Колеса Махораги",
   "key.categories.mahoragas_wheels": "Колесо Махораги",
   "subtitles.mahoragas_wheels.wheel_turn": "Колесо проворачивается",
-  "trinkets.slot.chest.elytra": "Элитры"
+  "trinkets.slot.chest.elytra": "Элитры",
+  "screen.mahoragas_wheels.title": "Колесо адаптации",
+  "screen.mahoragas_wheels.sources": "Источники урона",
+  "screen.mahoragas_wheels.empty": "Адаптаций пока нет",
+  "screen.mahoragas_wheels.reached": "Достигнутый этап",
+  "screen.mahoragas_wheels.active": "Активный этап",
+  "screen.mahoragas_wheels.resistance": "Сопротивление",
+  "screen.mahoragas_wheels.progress": "До следующего этапа",
+  "screen.mahoragas_wheels.complete": "Адаптация завершена",
+  "screen.mahoragas_wheels.adjust": "Сменить этап",
+  "screen.mahoragas_wheels.final": "Финал",
+  "screen.mahoragas_wheels.previous": "Предыдущая страница",
+  "screen.mahoragas_wheels.next": "Следующая страница",
+  "screen.mahoragas_wheels.decrease": "Понизить активный этап",
+  "screen.mahoragas_wheels.increase": "Повысить активный этап",
+  "screen.mahoragas_wheels.close": "Закрыть"
 }

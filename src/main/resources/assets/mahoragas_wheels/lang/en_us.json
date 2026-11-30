@@ -7,5 +7,20 @@
   "key.mahoragas_wheels.open_menu": "Open Mahoraga's Wheel menu",
   "key.categories.mahoragas_wheels": "Mahoraga's Wheels",
   "subtitles.mahoragas_wheels.wheel_turn": "Wheel turns",
-  "trinkets.slot.chest.elytra": "Elytra"
+  "trinkets.slot.chest.elytra": "Elytra",
+  "screen.mahoragas_wheels.title": "Wheel of Adaptation",
+  "screen.mahoragas_wheels.sources": "Damage Sources",
+  "screen.mahoragas_wheels.empty": "No adaptations yet",
+  "screen.mahoragas_wheels.reached": "Stage reached",
+  "screen.mahoragas_wheels.active": "Active stage",
+  "screen.mahoragas_wheels.resistance": "Damage resistance",
+  "screen.mahoragas_wheels.progress": "Progress to next stage",
+  "screen.mahoragas_wheels.complete": "Adaptation complete",
+  "screen.mahoragas_wheels.adjust": "Change stage",
+  "screen.mahoragas_wheels.final": "Final",
+  "screen.mahoragas_wheels.previous": "Previous page",
+  "screen.mahoragas_wheels.next": "Next page",
+  "screen.mahoragas_wheels.decrease": "Lower active stage",
+  "screen.mahoragas_wheels.increase": "Raise active stage",
+  "screen.mahoragas_wheels.close": "Close"
 }
