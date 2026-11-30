@@ -1,5 +1,5 @@
 {
-  "parent": "mahoragas_wheels:first_turn",
+  "parent": "mahoragas_wheels:adaptation/magic",
   "display": {
     "icon": {
       "item": "mahoragas_wheels:mahoraga_wheel"
