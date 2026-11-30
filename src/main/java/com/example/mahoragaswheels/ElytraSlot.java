@@ -48,7 +48,7 @@ public final class ElytraSlot {
             }
             if (tickElytra) {
                 // Износ как в ваниле: 1 единица каждые 2 секунды полёта
-                int nextTick = entity.getFallFlyingTicks() + 1;
+                int nextTick = entity.getRoll() + 1;
                 if (!entity.getWorld().isClient && nextTick % 10 == 0) {
                     if ((nextTick / 10) % 2 == 0) {
                         worn.damage(1, entity, e -> {});
