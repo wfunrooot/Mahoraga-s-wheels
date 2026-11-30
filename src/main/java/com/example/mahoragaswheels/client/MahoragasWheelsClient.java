@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.item.Items;
 import org.lwjgl.glfw.GLFW;
 
 public class MahoragasWheelsClient implements ClientModInitializer {
@@ -22,6 +23,7 @@ public class MahoragasWheelsClient implements ClientModInitializer {
     public void onInitializeClient() {
         // Колесо над головой
         TrinketRendererRegistry.registerRenderer(MahoragasWheels.WHEEL, new WheelTrinketRenderer());
+        TrinketRendererRegistry.registerRenderer(Items.ELYTRA, new ElytraTrinketRenderer());
 
         ClientPlayNetworking.registerGlobalReceiver(WheelNetworking.TURN, (client, handler, buf, sender) -> {
             int entityId = buf.readVarInt();

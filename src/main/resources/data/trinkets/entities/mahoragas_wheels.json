@@ -1,4 +1,4 @@
 {
   "entities": ["player"],
-  "slots": ["head/mahoraga_wheel"]
+  "slots": ["head/mahoraga_wheel", "chest/elytra"]
 }
