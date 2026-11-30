@@ -1,11 +1,14 @@
 package com.example.mahoragaswheels.client;
 
+import com.example.mahoragaswheels.DamageCategory;
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
 import com.example.mahoragaswheels.WheelNetworking;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.gui.DrawContext;
@@ -30,8 +33,10 @@ public class WheelScreen extends Screen {
     private static final int LIGHT = 0xFFF3E9D7;
     private static final int MUTED = 0xFFBCAD95;
     private static final int BUTTON_HEIGHT = 17;
+    private static final int CHECKLIST_ROW_HEIGHT = 21;
 
     private List<WheelNetworking.EntryView> entries;
+    private List<PendingBranch> pendingBranches;
     private final List<GoldButton> rows = new ArrayList<>();
     private int selectedIndex;
     private int page;
@@ -39,15 +44,21 @@ public class WheelScreen extends Screen {
     private int left, top, right, bottom;
     private int listX, listWidth, detailX, bodyY, bodyBottom;
     private GoldButton previous, next, decrease, increase;
+    private boolean showChecklist;
+    private int checklistPage;
+    private int checklistColumns, checklistRows;
+    private GoldButton checklistToggle, checklistPrevious, checklistNext;
 
     public WheelScreen(List<WheelNetworking.EntryView> entries) {
         super(label("title"));
         this.entries = entries;
+        this.pendingBranches = pendingFixedBranches(entries);
     }
 
     public void update(List<WheelNetworking.EntryView> newEntries) {
         WheelNetworking.EntryView selected = selectedEntry();
         entries = newEntries;
+        pendingBranches = pendingFixedBranches(newEntries);
         selectedIndex = Math.min(selectedIndex, Math.max(0, entries.size() - 1));
         if (selected != null) {
             for (int i = 0; i < entries.size(); i++) {
@@ -77,6 +88,8 @@ public class WheelScreen extends Screen {
         detailX = listX + listWidth + 7;
         bodyY = top + 31;
         bodyBottom = bottom - 30;
+        checklistColumns = panelWidth >= 420 ? 2 : 1;
+        checklistRows = Math.max(1, (bodyBottom - bodyY - 61) / CHECKLIST_ROW_HEIGHT);
         int rowHeight = listWidth >= 195 ? 23 : 31;
         rowsPerPage = Math.max(1, (bodyBottom - bodyY - 45) / (rowHeight + 2));
         page = selectedIndex / rowsPerPage;
@@ -97,6 +110,13 @@ public class WheelScreen extends Screen {
         int stageY = bodyBottom - BUTTON_HEIGHT - 6;
         decrease = button(detailX + 10, stageY, 22, Text.literal("-"), "decrease", () -> changeStage(-1));
         increase = button(right - 41, stageY, 22, Text.literal("+"), "increase", () -> changeStage(1));
+        checklistPrevious = button(left + 15, pagerY, 19, Text.literal("<"), "previous", () -> changeChecklistPage(-1));
+        checklistNext = button(right - 34, pagerY, 19, Text.literal(">"), "next", () -> changeChecklistPage(1));
+        checklistToggle = addDrawableChild(new GoldButton(left + 9, bottom - 23,
+                Math.min(164, panelWidth - 99), BUTTON_HEIGHT, Text.empty(), false, button -> {
+                    showChecklist = !showChecklist;
+                    refreshButtons();
+                }));
         addDrawableChild(new GoldButton(right - 81, bottom - 23, 72, BUTTON_HEIGHT,
                 label("close"), false, button -> close()));
         refreshButtons();
@@ -126,20 +146,51 @@ public class WheelScreen extends Screen {
         for (int i = 0; i < rows.size(); i++) {
             GoldButton row = rows.get(i);
             int index = page * rowsPerPage + i;
-            row.active = row.visible = index < entries.size();
+            row.active = row.visible = !showChecklist && index < entries.size();
             row.current = index == selectedIndex;
             if (row.visible) {
                 row.showEntry(entries.get(index));
             }
         }
-        previous.active = page > 0;
-        next.active = page < pageCount() - 1;
-        previous.visible = next.visible = pageCount() > 1;
+        previous.visible = next.visible = !showChecklist && pageCount() > 1;
+        previous.active = previous.visible && page > 0;
+        next.active = next.visible && page < pageCount() - 1;
         WheelNetworking.EntryView selected = selectedEntry();
-        decrease.visible = increase.visible = selected != null;
-        decrease.active = selected != null && selected.active() > 0;
-        increase.active = selected != null && selected.active() < selected.stage();
+        decrease.visible = increase.visible = !showChecklist && selected != null;
+        decrease.active = decrease.visible && selected.active() > 0;
+        increase.active = increase.visible && selected.active() < selected.stage();
+        checklistPage = Math.min(checklistPage, checklistPageCount() - 1);
+        checklistPrevious.visible = checklistNext.visible = showChecklist && checklistPageCount() > 1;
+        checklistPrevious.active = checklistPrevious.visible && checklistPage > 0;
+        checklistNext.active = checklistNext.visible && checklistPage < checklistPageCount() - 1;
+        int total = DamageCategory.fixedCategories().size();
+        checklistToggle.setMessage(showChecklist ? label("checklist.back")
+                : label("checklist.count", total - pendingBranches.size(), total));
+        checklistToggle.setTooltip(showChecklist ? null : Tooltip.of(label("checklist.open")));
     }
+
+    private void changeChecklistPage(int step) {
+        checklistPage = Math.max(0, Math.min(checklistPage + step, checklistPageCount() - 1));
+        refreshButtons();
+    }
+
+    private int checklistPageCount() {
+        int pageSize = checklistColumns * checklistRows;
+        return Math.max(1, (pendingBranches.size() + pageSize - 1) / pageSize);
+    }
+
+    static List<PendingBranch> pendingFixedBranches(List<WheelNetworking.EntryView> entries) {
+        Map<String, Integer> stages = new HashMap<>();
+        for (WheelNetworking.EntryView entry : entries) {
+            stages.merge(entry.key(), Math.max(0, entry.stage()), Math::max);
+        }
+        return DamageCategory.fixedCategories().stream()
+                .map(category -> new PendingBranch(category, stages.getOrDefault(category.id, 0)))
+                .filter(branch -> branch.stage() < WheelData.MAX_STAGE)
+                .toList();
+    }
+
+    record PendingBranch(DamageCategory category, int stage) {}
 
     private void changeStage(int step) {
         WheelNetworking.EntryView selected = selectedEntry();
@@ -166,6 +217,15 @@ public class WheelScreen extends Screen {
         context.fill(left + 9, top + 25, right - 9, top + 26, GOLD);
         context.drawCenteredTextWithShadow(textRenderer, title, (left + right) / 2, top + 9, PALE_GOLD);
 
+        if (showChecklist) {
+            renderChecklist(context);
+        } else {
+            renderAdaptations(context);
+        }
+        super.render(context, mouseX, mouseY, delta);
+    }
+
+    private void renderAdaptations(DrawContext context) {
         context.fill(listX, bodyY, listX + listWidth, bodyBottom, PANEL);
         context.fill(detailX, bodyY, right - 9, bodyBottom, PANEL);
         context.drawText(textRenderer, label("sources"), listX + 8, bodyY + 8, GOLD, false);
@@ -182,7 +242,48 @@ public class WheelScreen extends Screen {
         } else {
             renderEntry(context, selected);
         }
-        super.render(context, mouseX, mouseY, delta);
+    }
+
+    private void renderChecklist(DrawContext context) {
+        int x = left + 18;
+        int endX = right - 18;
+        int centerX = (left + right) / 2;
+        int total = DamageCategory.fixedCategories().size();
+        int completed = total - pendingBranches.size();
+
+        context.fill(left + 9, bodyY, right - 9, bodyBottom, PANEL);
+        stat(context, x, endX, bodyY + 9, label("checklist.title"),
+                Text.literal(completed + " / " + total), PALE_GOLD);
+        context.fill(x, bodyY + 22, endX, bodyY + 26, LINE);
+        if (completed > 0) {
+            int fill = (endX - x) * completed / total;
+            context.fill(x, bodyY + 22, x + fill, bodyY + 26, completed == total ? FINAL_LIGHT : GOLD);
+        }
+        if (pendingBranches.isEmpty()) {
+            context.drawCenteredTextWithShadow(textRenderer, label("checklist.complete"),
+                    centerX, (bodyY + bodyBottom) / 2, FINAL_LIGHT);
+            return;
+        }
+
+        int gap = 8;
+        int columnWidth = (endX - x - gap * (checklistColumns - 1)) / checklistColumns;
+        int pageSize = checklistColumns * checklistRows;
+        int first = checklistPage * pageSize;
+        for (int i = first; i < Math.min(first + pageSize, pendingBranches.size()); i++) {
+            PendingBranch branch = pendingBranches.get(i);
+            int cell = i - first;
+            int rowX = x + (cell / checklistRows) * (columnWidth + gap);
+            int rowY = bodyY + 33 + (cell % checklistRows) * CHECKLIST_ROW_HEIGHT;
+            context.fill(rowX, rowY, rowX + columnWidth, rowY + CHECKLIST_ROW_HEIGHT - 3, 0xFF211E20);
+            context.drawBorder(rowX, rowY, columnWidth, CHECKLIST_ROW_HEIGHT - 3, LINE);
+            stat(context, rowX + 7, rowX + columnWidth - 7, rowY + 5,
+                    label("checklist.category." + branch.category().id), stageText(branch.stage()),
+                    branch.stage() == 0 ? MUTED : PALE_GOLD);
+        }
+        if (checklistPageCount() > 1) {
+            context.drawCenteredTextWithShadow(textRenderer, (checklistPage + 1) + " / " + checklistPageCount(),
+                    centerX, bodyBottom - 17, MUTED);
+        }
     }
 
     private void renderEntry(DrawContext context, WheelNetworking.EntryView entry) {
@@ -278,8 +379,8 @@ public class WheelScreen extends Screen {
         return stage >= WheelData.MAX_STAGE ? label("final") : Text.literal(stage + " / " + WheelData.MAX_STAGE);
     }
 
-    private static Text label(String key) {
-        return Text.translatable("screen.mahoragas_wheels." + key);
+    private static Text label(String key, Object... args) {
+        return Text.translatable("screen.mahoragas_wheels." + key, args);
     }
 
     @Override

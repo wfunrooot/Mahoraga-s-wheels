@@ -14,10 +14,6 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Identifier;
 
 final class WheelAdvancements {
-    private static final EnumSet<DamageCategory> PLAYER_CATEGORIES =
-            EnumSet.of(DamageCategory.PLAYERS, DamageCategory.PLAYER_PROJECTILES);
-    private static final EnumSet<DamageCategory> FIXED_CATEGORIES = EnumSet.complementOf(PLAYER_CATEGORIES);
-
     private WheelAdvancements() {}
 
     static void register() {
@@ -61,7 +57,7 @@ final class WheelAdvancements {
             int separator = entry.key().indexOf(':');
             String categoryId = separator < 0 ? entry.key() : entry.key().substring(0, separator);
             DamageCategory category = DamageCategory.byId(categoryId);
-            if (category == null || PLAYER_CATEGORIES.contains(category) != (separator >= 0)) {
+            if (category == null || category.isPlayerSpecific() != (separator >= 0)) {
                 continue;
             }
             turned |= entry.stage() > 0;
@@ -75,7 +71,7 @@ final class WheelAdvancements {
         for (DamageCategory category : completed) {
             award.accept("adaptation/" + category.id);
         }
-        if (completed.containsAll(FIXED_CATEGORIES)) {
+        if (completed.containsAll(DamageCategory.fixedCategories())) {
             award.accept("mastery");
         }
     }

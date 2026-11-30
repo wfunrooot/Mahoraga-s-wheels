@@ -1,5 +1,7 @@
 package com.example.mahoragaswheels;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.damage.DamageSource;
@@ -27,6 +29,9 @@ public enum DamageCategory {
     NATURE("nature", "природным явлениям"),
     MAGIC("magic", "магии");
 
+    private static final List<DamageCategory> FIXED_CATEGORIES = Arrays.stream(values())
+            .filter(category -> !category.isPlayerSpecific()).toList();
+
     public final String id;
     /** Фраза после слова «к»: «к огню», «к взрывам» */
     public final String phrase;
@@ -34,6 +39,14 @@ public enum DamageCategory {
     DamageCategory(String id, String phrase) {
         this.id = id;
         this.phrase = phrase;
+    }
+
+    public boolean isPlayerSpecific() {
+        return this == PLAYERS || this == PLAYER_PROJECTILES;
+    }
+
+    public static List<DamageCategory> fixedCategories() {
+        return FIXED_CATEGORIES;
     }
 
     @Nullable
