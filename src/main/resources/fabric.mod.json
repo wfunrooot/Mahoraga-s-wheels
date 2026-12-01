@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mahoragas_wheels",
-  "version": "0.13.0",
+  "version": "1.0.0-alpha.1",
   "name": "Mahoraga's Wheels",
   "description": "Колесо Махораги: постепенная адаптация к получаемому урону.",
   "authors": [
@@ -11,10 +11,12 @@
   "environment": "*",
   "entrypoints": {
     "main": [
-      "com.example.mahoragaswheels.MahoragasWheels"
+      "com.example.mahoragaswheels.MahoragasWheels",
+      "com.example.mahoragaswheels.boss.MahoragaRitual"
     ],
     "client": [
-      "com.example.mahoragaswheels.client.MahoragasWheelsClient"
+      "com.example.mahoragaswheels.client.MahoragasWheelsClient",
+      "com.example.mahoragaswheels.client.MahoragaBossClient"
     ]
   },
   "mixins": [
