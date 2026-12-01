@@ -1,7 +1,10 @@
 package com.example.mahoragaswheels.boss;
 
 import com.example.mahoragaswheels.MahoragasWheels;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.block.Block;
@@ -13,6 +16,9 @@ import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.boss.BossBar;
 import net.minecraft.entity.boss.ServerBossBar;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
@@ -23,6 +29,7 @@ import net.minecraft.nbt.NbtList;
 import net.minecraft.particle.BlockStateParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.tag.DamageTypeTags;
 import net.minecraft.registry.tag.TagKey;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -32,21 +39,36 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.math.random.Random;
 import net.minecraft.world.GameRules;
 import net.minecraft.world.World;
 
 public final class MahoragaBossEntity extends HostileEntity {
     private static final float PHASE_TWO_HEALTH = 0.70f;
+    private static final float PHASE_THREE_HEALTH = 0.35f;
+    private static final int MAX_PROJECTILE_ADAPTATION = 4;
+    private static final int PROJECTILE_RESISTANCE_STEP = 15;
     private static final double ARENA_RADIUS = 32.0;
     private static final double SLASH_RANGE = 3.6;
+    private static final double WIDE_SWEEP_RANGE = 6.5;
+    private static final int WIDE_SWEEP_WINDUP = 16;
+    private static final int WIDE_SWEEP_FOLLOW_THROUGH = 8;
+    private static final float WIDE_SWEEP_DAMAGE = 14.0f;
     private static final double THRUST_RANGE = 5.2;
     private static final double THROW_RANGE = 20.0;
     private static final double SLAM_RADIUS = 32.0;
+    private static final double SLAM_ASCENT_HEIGHT = 20.0;
+    private static final double SLAM_ASCENT_SPEED = 1.65;
+    private static final double SLAM_TARGET_RANGE = 18.0;
+    private static final float SLAM_DIRECT_DAMAGE = 24.0f;
+    private static final float SLAM_WAVE_DAMAGE = 18.0f;
     private static final int BLOCK_THROW_WINDUP_TICKS = 13;
     private static final int SLAM_WINDUP_TICKS = 16;
     private static final int SLAM_CHARGE_TICKS = 16;
-    private static final double SLAM_DIVE_SPEED = 1.85;
+    private static final double SLAM_DIVE_SPEED = 2.45;
     private static final double RUSH_RANGE = 12.0;
     private static final double RUSH_HIT_RANGE = 2.6;
     private static final double RUSH_SPEED = 1.10;
@@ -56,6 +78,8 @@ public final class MahoragaBossEntity extends HostileEntity {
     private static final int PARTICIPANT_TICKS = 20 * 45;
     private static final int ABANDONED_TICKS = 20 * 120;
     private static final String PHASE_TITLE = "boss.mahoragas_wheels.phase";
+    private static final TrackedData<Integer> WIDE_SWEEP_POSE = DataTracker.registerData(
+            MahoragaBossEntity.class, TrackedDataHandlerRegistry.INTEGER);
     private static final TagKey<Block> SLAM_BREAKABLE = TagKey.of(
             RegistryKeys.BLOCK, new Identifier(MahoragasWheels.MOD_ID, "slam_breakable"));
 
@@ -68,16 +92,28 @@ public final class MahoragaBossEntity extends HostileEntity {
     private long nextThrustTick;
     private long nextThrowTick;
     private long nextSlamTick;
-    private boolean phaseTwo;
+    private long nextWideSweepTick;
+    private long nextComboTick;
+    private long clearSweepPoseTick;
+    private int sweepPoseAge;
+    private int phase = 1;
+    private int projectileAdaptation;
     private Attack attack = Attack.NONE;
+    private Attack lastStartedAttack = Attack.NONE;
+    private Attack[] comboAttacks;
+    private int comboIndex;
     private UUID attackTarget;
     private int attackTicks;
     private Vec3d rushDirection = Vec3d.ZERO;
     private Vec3d thrustDirection = Vec3d.ZERO;
+    private Vec3d sweepDirection = Vec3d.ZERO;
     private double slamStartY;
+    private Vec3d slamAim;
+    private Vec3d lastDivePos;
+    private UUID directDiveHit;
 
     private enum Attack {
-        NONE, SLASH, RUSH_WINDUP, RUSH, THRUST, BLOCK_THROW,
+        NONE, SLASH, WIDE_SWEEP, COMBO, RUSH_WINDUP, RUSH, THRUST, BLOCK_THROW,
         SLAM_WINDUP, SLAM_ASCENT, SLAM_CHARGE, SLAM_DIVE;
 
         boolean isSlam() {
@@ -97,6 +133,35 @@ public final class MahoragaBossEntity extends HostileEntity {
                 .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
                 .add(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, 0.85)
                 .add(EntityAttributes.GENERIC_FOLLOW_RANGE, ARENA_RADIUS);
+    }
+
+    @Override
+    protected void initDataTracker() {
+        super.initDataTracker();
+        getDataTracker().startTracking(WIDE_SWEEP_POSE, 0);
+    }
+
+    @Override
+    public void onTrackedDataSet(TrackedData<?> data) {
+        super.onTrackedDataSet(data);
+        if (WIDE_SWEEP_POSE.equals(data)) {
+            sweepPoseAge = age;
+        }
+    }
+
+    /** Arm yaw for the animated sweep, or NaN when the model should use its default pose. */
+    public float getWideSweepYaw(float animationProgress) {
+        int pose = getDataTracker().get(WIDE_SWEEP_POSE);
+        float elapsed = animationProgress - sweepPoseAge;
+        if (pose == 0 || elapsed >= Math.abs(pose)) {
+            return Float.NaN;
+        }
+        float progress = MathHelper.clamp(elapsed / Math.abs(pose), 0.0f, 1.0f);
+        if (pose > 0) {
+            return -1.35f * progress;
+        }
+        return progress <= 0.55f ? MathHelper.lerp(progress / 0.55f, -1.35f, 1.35f)
+                : MathHelper.lerp((progress - 0.55f) / 0.45f, 1.35f, 0.0f);
     }
 
     @Override
@@ -120,11 +185,26 @@ public final class MahoragaBossEntity extends HostileEntity {
 
     @Override
     public boolean damage(DamageSource source, float amount) {
+        boolean adapt = phase == 3 && source.getAttacker() instanceof ServerPlayerEntity
+                && source.isIn(DamageTypeTags.IS_PROJECTILE);
+        float before = getHealth();
+        if (adapt) {
+            amount *= 1.0f - projectileResistance(projectileAdaptation) / 100.0f;
+        }
         boolean damaged = super.damage(source, amount);
         if (damaged && source.getAttacker() instanceof ServerPlayerEntity player) {
             engage(player);
         }
+        if (adapt && damaged && getHealth() < before && isAlive() && projectileAdaptation < MAX_PROJECTILE_ADAPTATION) {
+            projectileAdaptation++;
+            refreshPhaseBar();
+            playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, 1.0f, 1.1f);
+        }
         return damaged;
+    }
+
+    private static int projectileResistance(int steps) {
+        return MathHelper.clamp(steps, 0, MAX_PROJECTILE_ADAPTATION) * PROJECTILE_RESISTANCE_STEP;
     }
 
     @Override
@@ -144,6 +224,10 @@ public final class MahoragaBossEntity extends HostileEntity {
             return;
         }
         long now = world.getTime();
+        if (clearSweepPoseTick > 0 && now >= clearSweepPoseTick) {
+            getDataTracker().set(WIDE_SWEEP_POSE, 0);
+            clearSweepPoseTick = 0;
+        }
         updatePhase(world, now);
         ServerPlayerEntity target = nearestParticipant(world, now);
         setTarget(target);
@@ -182,14 +266,14 @@ public final class MahoragaBossEntity extends HostileEntity {
         getLookControl().lookAt(target, 35.0f, 35.0f);
         double distance = squaredDistanceTo(target);
         if (now >= nextAttackTick && canSee(target)) {
-            if (phaseTwo && beginPhaseTwoAttack(world, target, distance, now)) {
+            if (phase >= 2 && chooseAdvancedAttack(world, target, distance, now)) {
                 return;
             }
-            if (distance <= SLASH_RANGE * SLASH_RANGE) {
+            if (phase == 1 && distance <= SLASH_RANGE * SLASH_RANGE) {
                 startAttack(world, target, Attack.SLASH, 10);
                 return;
             }
-            if (distance <= RUSH_RANGE * RUSH_RANGE && isOnGround()) {
+            if (phase == 1 && distance <= RUSH_RANGE * RUSH_RANGE && isOnGround()) {
                 startAttack(world, target, Attack.RUSH_WINDUP, 14);
                 return;
             }
@@ -204,44 +288,135 @@ public final class MahoragaBossEntity extends HostileEntity {
     private void updatePhase(ServerWorld world, long now) {
         float percent = getHealth() / getMaxHealth();
         bossBar.setPercent(percent);
-        if (!phaseTwo && percent <= PHASE_TWO_HEALTH) {
-            phaseTwo = true;
-            refreshPhaseBar();
+        int nextPhase = phaseAtHealth(phase, percent);
+        if (nextPhase == phase) {
+            return;
+        }
+        if (phase == 1) {
             nextThrowTick = now + 30;
             nextSlamTick = now + 85;
-            world.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_WARDEN_ROAR,
-                    SoundCategory.HOSTILE, 1.4f, 1.15f);
-            world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, getX(), getY() + 1.7, getZ(),
-                    36, 0.55, 0.8, 0.55, 0.05);
         }
+        phase = nextPhase;
+        if (phase == 3) {
+            nextComboTick = now + 15;
+        }
+        refreshPhaseBar();
+        world.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_WARDEN_ROAR,
+                SoundCategory.HOSTILE, 1.4f, phase == 3 ? 0.8f : 1.15f);
+        world.spawnParticles(phase == 3 ? ParticleTypes.FLAME : ParticleTypes.SOUL_FIRE_FLAME,
+                getX(), getY() + 1.7, getZ(), 36, 0.55, 0.8, 0.55, 0.05);
+    }
+
+    private static int phaseAtHealth(int current, float fraction) {
+        if (fraction <= PHASE_THREE_HEALTH) {
+            return 3;
+        }
+        return fraction <= PHASE_TWO_HEALTH ? Math.max(current, 2) : current;
     }
 
     private void refreshPhaseBar() {
-        bossBar.setName(Text.translatable(PHASE_TITLE, getDisplayName(), phaseTwo ? 2 : 1));
-        bossBar.setColor(phaseTwo ? BossBar.Color.PURPLE : BossBar.Color.YELLOW);
+        var title = Text.translatable(PHASE_TITLE, getDisplayName(), phase);
+        if (projectileAdaptation > 0) {
+            title.append(Text.translatable("boss.mahoragas_wheels.projectile_resistance",
+                    projectileResistance(projectileAdaptation) + "%"));
+        }
+        bossBar.setName(title);
+        bossBar.setColor(phase == 3 ? BossBar.Color.RED : phase == 2 ? BossBar.Color.PURPLE : BossBar.Color.YELLOW);
     }
 
-    private boolean beginPhaseTwoAttack(ServerWorld world, ServerPlayerEntity target, double distance, long now) {
-        if (now >= nextSlamTick && distance <= 18.0 * 18.0 && isOnGround()
-                && world.isSpaceEmpty(this, getBoundingBox().stretch(0.0, 3.0, 0.0))) {
-            startAttack(world, target, Attack.SLAM_WINDUP, SLAM_WINDUP_TICKS);
+    private boolean chooseAdvancedAttack(ServerWorld world, ServerPlayerEntity target, double distance, long now) {
+        List<Attack> available = new ArrayList<>(7);
+        if (distance <= SLASH_RANGE * SLASH_RANGE) {
+            available.add(Attack.SLASH);
+        }
+        if (distance >= 2.8 * 2.8 && distance <= RUSH_RANGE * RUSH_RANGE && isOnGround()) {
+            available.add(Attack.RUSH_WINDUP);
+        }
+        if (now >= nextThrustTick && distance <= THRUST_RANGE * THRUST_RANGE) {
+            available.add(Attack.THRUST);
+        }
+        if (now >= nextWideSweepTick && distance <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
+            available.add(Attack.WIDE_SWEEP);
+        }
+        if (phase == 3 && now >= nextComboTick && distance <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
+            available.add(Attack.COMBO);
+        }
+        if (now >= nextThrowTick && distance >= 5.0 * 5.0 && distance <= THROW_RANGE * THROW_RANGE) {
+            available.add(Attack.BLOCK_THROW);
+        }
+        if (now >= nextSlamTick && distance <= SLAM_TARGET_RANGE * SLAM_TARGET_RANGE && canBeginSlam(world)) {
+            available.add(Attack.SLAM_WINDUP);
+        }
+        if (available.isEmpty()) {
+            return false;
+        }
+
+        Attack selected = rollAttack(available, lastStartedAttack, getRandom());
+        if (selected == Attack.SLAM_WINDUP) {
+            List<ServerPlayerEntity> candidates = world.getPlayers(player -> isActiveParticipant(player)
+                    && squaredDistanceTo(player) <= SLAM_TARGET_RANGE * SLAM_TARGET_RANGE && canSee(player));
+            ServerPlayerEntity diveTarget = candidates.isEmpty() ? target
+                    : candidates.get(getRandom().nextInt(candidates.size()));
+            startAttack(world, diveTarget, selected, SLAM_WINDUP_TICKS);
             nextSlamTick = now + 20 * 16;
             world.playSound(null, getX(), getY(), getZ(), SoundEvents.BLOCK_BEACON_POWER_SELECT,
                     SoundCategory.HOSTILE, 3.0f, 0.65f);
-            return true;
-        }
-        if (now >= nextThrowTick && distance >= 5.5 * 5.5 && distance <= THROW_RANGE * THROW_RANGE) {
-            startAttack(world, target, Attack.BLOCK_THROW, BLOCK_THROW_WINDUP_TICKS);
+        } else if (selected == Attack.BLOCK_THROW) {
+            startAttack(world, target, selected, BLOCK_THROW_WINDUP_TICKS);
             nextThrowTick = now + 20 * 6;
-            return true;
-        }
-        if (now >= nextThrustTick && distance <= THRUST_RANGE * THRUST_RANGE) {
-            thrustDirection = target.getPos().subtract(getPos()).multiply(1.0, 0.0, 1.0).normalize();
-            startAttack(world, target, Attack.THRUST, 13);
+        } else if (selected == Attack.THRUST) {
+            startAttack(world, target, selected, 13);
             nextThrustTick = now + 20 * 4;
-            return true;
+        } else if (selected == Attack.WIDE_SWEEP) {
+            startAttack(world, target, selected, WIDE_SWEEP_WINDUP);
+            nextWideSweepTick = now + 20 * 5;
+        } else if (selected == Attack.COMBO) {
+            comboAttacks = comboOrder(getRandom().nextInt(3));
+            comboIndex = 0;
+            nextComboTick = now + 20 * 8;
+            startComboStrike(world, target);
+        } else {
+            startAttack(world, target, selected, selected == Attack.SLASH ? 10 : 14);
         }
-        return false;
+        return true;
+    }
+
+    private static Attack[] comboOrder(int choice) {
+        return switch (choice) {
+            case 0 -> new Attack[] {Attack.SLASH, Attack.THRUST, Attack.WIDE_SWEEP};
+            case 1 -> new Attack[] {Attack.THRUST, Attack.WIDE_SWEEP, Attack.SLASH};
+            default -> new Attack[] {Attack.WIDE_SWEEP, Attack.SLASH, Attack.THRUST};
+        };
+    }
+
+    private void startComboStrike(ServerWorld world, ServerPlayerEntity target) {
+        Attack strike = comboAttacks[comboIndex];
+        int windup = strike == Attack.WIDE_SWEEP ? 13 : strike == Attack.THRUST ? 11 : 10;
+        startAttack(world, target, strike, windup);
+    }
+
+    private void finishMeleeStrike(ServerWorld world, long now, int cooldown) {
+        if (comboAttacks != null && comboIndex + 1 < comboAttacks.length
+                && getTarget() instanceof ServerPlayerEntity target && isActiveParticipant(target)
+                && squaredDistanceTo(target) <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
+            comboIndex++;
+            startComboStrike(world, target);
+        } else {
+            finishAttack(now, cooldown);
+        }
+    }
+
+    private static Attack rollAttack(List<Attack> available, Attack lastAttack, Random random) {
+        if (available.size() > 1) {
+            available.remove(lastAttack);
+        }
+        return available.get(random.nextInt(available.size()));
+    }
+
+    private boolean canBeginSlam(ServerWorld world) {
+        return isOnGround() && !isTouchingWater() && !isInLava()
+                && getBoundingBox().maxY + SLAM_ASCENT_HEIGHT < world.getTopY()
+                && world.isSpaceEmpty(this, getBoundingBox().stretch(0.0, SLAM_ASCENT_HEIGHT, 0.0));
     }
 
     private ServerPlayerEntity nearestParticipant(ServerWorld world, long now) {
@@ -287,22 +462,34 @@ public final class MahoragaBossEntity extends HostileEntity {
         getNavigation().stop();
         attackTarget = target.getUuid();
         attack = type;
+        lastStartedAttack = type;
         attackTicks = windupTicks;
         getLookControl().lookAt(target, 45.0f, 45.0f);
         playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0f, type == Attack.SLASH ? 1.1f : 0.65f);
         world.spawnParticles(ParticleTypes.SOUL, getX(), getY() + 1.8, getZ(),
                 type == Attack.SLASH ? 5 : 14, 0.42, 0.45, 0.42, 0.025);
         if (type == Attack.THRUST) {
+            thrustDirection = facingTarget(target);
             for (int step = 1; step <= 5; step++) {
                 Vec3d point = getPos().add(thrustDirection.multiply(step)).add(0.0, 1.4, 0.0);
                 world.spawnParticles(ParticleTypes.END_ROD, point.x, point.y, point.z, 1, 0, 0, 0, 0);
             }
+        } else if (type == Attack.WIDE_SWEEP) {
+            sweepDirection = facingTarget(target);
+            clearSweepPoseTick = 0;
+            getDataTracker().set(WIDE_SWEEP_POSE, windupTicks);
+            showSweepArc(world, false);
         } else if (type == Attack.BLOCK_THROW) {
             BlockState ground = world.getBlockState(getBlockPos().down());
             world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, ground),
                     getX(), getY() + 0.9, getZ(), 16, 0.40, 0.35, 0.40, 0.10);
             playSound(SoundEvents.BLOCK_STONE_PLACE, 1.2f, 0.65f);
         }
+    }
+
+    private Vec3d facingTarget(ServerPlayerEntity target) {
+        Vec3d direction = target.getPos().subtract(getPos()).multiply(1.0, 0.0, 1.0).normalize();
+        return direction.lengthSquared() > 0.0 ? direction : getRotationVec(1.0f).multiply(1.0, 0.0, 1.0).normalize();
     }
 
     private void tickAttack(ServerWorld world, long now) {
@@ -316,7 +503,7 @@ public final class MahoragaBossEntity extends HostileEntity {
             return;
         }
 
-        if (attack != Attack.THRUST) {
+        if (attack != Attack.THRUST && attack != Attack.WIDE_SWEEP) {
             getLookControl().lookAt(target, 45.0f, 45.0f);
         }
         if (--attackTicks > 0) {
@@ -331,10 +518,13 @@ public final class MahoragaBossEntity extends HostileEntity {
             if (squaredDistanceTo(target) <= SLASH_RANGE * SLASH_RANGE && canSee(target)) {
                 tryAttack(target);
             }
-            finishAttack(now, SLASH_RECOVERY_TICKS);
+            finishMeleeStrike(world, now, SLASH_RECOVERY_TICKS);
         } else if (attack == Attack.THRUST) {
             thrust(world, target);
-            finishAttack(now, 23);
+            finishMeleeStrike(world, now, 23);
+        } else if (attack == Attack.WIDE_SWEEP) {
+            wideSweep(world, now);
+            finishMeleeStrike(world, now, 30);
         } else if (attack == Attack.BLOCK_THROW) {
             throwBlock(world, target);
             finishAttack(now, 28);
@@ -347,6 +537,32 @@ public final class MahoragaBossEntity extends HostileEntity {
         } else {
             finishAttack(now, 16);
         }
+    }
+
+    private void wideSweep(ServerWorld world, long now) {
+        getDataTracker().set(WIDE_SWEEP_POSE, -WIDE_SWEEP_FOLLOW_THROUGH);
+        clearSweepPoseTick = now + WIDE_SWEEP_FOLLOW_THROUGH;
+        playSound(SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 2.1f, 0.45f);
+        showSweepArc(world, true);
+        for (ServerPlayerEntity player : world.getPlayers(player -> isActiveParticipant(player)
+                && insideWideSweep(sweepDirection, player.getPos().subtract(getPos())) && canSee(player))) {
+            player.damage(getDamageSources().mobAttack(this), WIDE_SWEEP_DAMAGE);
+        }
+    }
+
+    private void showSweepArc(ServerWorld world, boolean strike) {
+        for (int i = -6; i <= 6; i++) {
+            Vec3d edge = getPos().add(sweepDirection.rotateY(i * (float) Math.PI / 12.0f)
+                    .multiply(WIDE_SWEEP_RANGE * (strike ? 0.83 : 0.98)));
+            world.spawnParticles(strike ? ParticleTypes.SWEEP_ATTACK : ParticleTypes.END_ROD,
+                    edge.x, edge.y + (strike ? 1.25 : 0.15), edge.z, 1, 0, 0, 0, 0);
+        }
+    }
+
+    private static boolean insideWideSweep(Vec3d forward, Vec3d offset) {
+        Vec3d horizontal = offset.multiply(1.0, 0.0, 1.0);
+        return Math.abs(offset.y) <= 2.5 && horizontal.lengthSquared() <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE
+                && horizontal.dotProduct(forward) >= 0.0;
     }
 
     private void thrust(ServerWorld world, ServerPlayerEntity target) {
@@ -370,25 +586,31 @@ public final class MahoragaBossEntity extends HostileEntity {
         if (squaredDistanceTo(target) > THROW_RANGE * THROW_RANGE || !canSee(target)) {
             return;
         }
-        MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world);
-        if (projectile == null) {
-            return;
-        }
         BlockPos ground = getBlockPos().down();
         BlockState state = world.getBlockState(ground);
-        if (state.isFullCube(world, ground) && !state.hasBlockEntity() && state.getHardness(world, ground) >= 0.0f
-                && state.getBlock().asItem() != Items.AIR) {
-            projectile.setItem(new ItemStack(state.getBlock()));
+        boolean useGround = state.isFullCube(world, ground) && !state.hasBlockEntity()
+                && state.getHardness(world, ground) >= 0.0f && state.getBlock().asItem() != Items.AIR;
+        Vec3d origin = getPos().add(facingTarget(target).multiply(0.8)).add(0.0, 2.15, 0.0);
+        double dx = target.getX() - origin.x;
+        double dz = target.getZ() - origin.z;
+        double dy = target.getBodyY(0.55) - origin.y + Math.hypot(dx, dz) * 0.16;
+        int wing = phase == 3 ? 1 : 0;
+        boolean spawned = false;
+        for (int i = -wing; i <= wing; i++) {
+            MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world);
+            if (projectile == null) {
+                continue;
+            }
+            if (useGround) {
+                projectile.setItem(new ItemStack(state.getBlock()));
+            }
+            projectile.setOwner(this);
+            projectile.setPosition(origin);
+            Vec3d aim = new Vec3d(dx, dy, dz).rotateY(i * 0.19f);
+            projectile.setVelocity(aim.x, aim.y, aim.z, 1.55f, 0.0f);
+            spawned |= world.spawnEntity(projectile);
         }
-        projectile.setOwner(this);
-        Vec3d toward = target.getPos().subtract(getPos()).multiply(1.0, 0.0, 1.0).normalize();
-        projectile.setPosition(getPos().add(toward.multiply(0.8)).add(0.0, 2.15, 0.0));
-        double dx = target.getX() - projectile.getX();
-        double dz = target.getZ() - projectile.getZ();
-        double distance = Math.sqrt(dx * dx + dz * dz);
-        double dy = target.getBodyY(0.55) - projectile.getY() + distance * 0.16;
-        projectile.setVelocity(dx, dy, dz, 1.55f, 0.0f);
-        if (world.spawnEntity(projectile)) {
+        if (spawned) {
             swingHand(Hand.MAIN_HAND);
             playSound(SoundEvents.ENTITY_IRON_GOLEM_ATTACK, 1.2f, 0.60f);
         }
@@ -397,48 +619,119 @@ public final class MahoragaBossEntity extends HostileEntity {
     private void tickSlam(ServerWorld world, long now) {
         if (attack == Attack.SLAM_WINDUP) {
             if (--attackTicks <= 0) {
+                if (slamTarget(world) == null || !canBeginSlam(world)) {
+                    finishAttack(now, 25);
+                    return;
+                }
                 slamStartY = getY();
                 attack = Attack.SLAM_ASCENT;
-                attackTicks = 22;
-                setVelocity(0.0, 0.95, 0.0);
+                attackTicks = 28;
+                directDiveHit = null;
+                setNoGravity(true);
+                setVelocity(0.0, SLAM_ASCENT_SPEED, 0.0);
             }
             return;
         }
         if (attack == Attack.SLAM_ASCENT) {
-            if (--attackTicks <= 0 || getVelocity().y <= 0.12 || verticalCollision && attackTicks < 20) {
-                if (getY() - slamStartY < 1.5) {
-                    finishAttack(now, 25);
-                    return;
-                }
+            double remaining = slamStartY + SLAM_ASCENT_HEIGHT - getY();
+            if (remaining <= 0.1) {
                 attack = Attack.SLAM_CHARGE;
                 attackTicks = SLAM_CHARGE_TICKS;
-                setNoGravity(true);
                 setVelocity(Vec3d.ZERO);
                 world.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_WARDEN_SONIC_CHARGE,
                         SoundCategory.HOSTILE, 2.5f, 0.85f);
+            } else if (--attackTicks <= 0 || verticalCollision && attackTicks < 26) {
+                finishAttack(now, 25);
+            } else {
+                setVelocity(0.0, Math.min(SLAM_ASCENT_SPEED, remaining), 0.0);
             }
             return;
         }
         if (attack == Attack.SLAM_CHARGE) {
+            ServerPlayerEntity target = slamTarget(world);
+            if (target == null) {
+                finishAttack(now, 25);
+                return;
+            }
+            getLookControl().lookAt(target, 45.0f, 45.0f);
             if (attackTicks % 4 == 0) {
                 world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, getX(), getY() + 1.6, getZ(),
                         20, 0.75, 0.75, 0.75, 0.04);
+                world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, target.getX(), target.getY() + 0.2,
+                        target.getZ(), 10, 0.65, 0.25, 0.65, 0.02);
             }
             setVelocity(Vec3d.ZERO);
             if (--attackTicks <= 0) {
+                // Take one snapshot of the aim point so a player can dodge after the dive begins.
+                double dx = target.getX() - getX();
+                double dz = target.getZ() - getZ();
+                if (dx * dx + dz * dz > SLAM_RADIUS * SLAM_RADIUS) {
+                    finishAttack(now, 25);
+                    return;
+                }
+                slamAim = new Vec3d(target.getX(), Math.min(target.getY(), getY() - 1.0), target.getZ());
+                lastDivePos = getPos();
                 attack = Attack.SLAM_DIVE;
                 attackTicks = 35;
-                setNoGravity(false);
-                setVelocity(0.0, -SLAM_DIVE_SPEED, 0.0);
+                setVelocity(diveVelocity(getPos(), slamAim));
             }
             return;
         }
+        Vec3d position = getPos();
+        if (directDiveHit == null) {
+            checkDirectDiveHit(world, lastDivePos, position);
+        }
+        lastDivePos = position;
         if (isOnGround()) {
             slamImpact(world);
             finishAttack(now, 46);
         } else if (--attackTicks <= 0) {
             finishAttack(now, 25);
+        } else {
+            if (horizontalCollision) {
+                slamAim = new Vec3d(position.x, slamAim.y, position.z);
+            }
+            setVelocity(diveVelocity(position, slamAim));
         }
+    }
+
+    private ServerPlayerEntity slamTarget(ServerWorld world) {
+        PlayerEntity player = world.getPlayerByUuid(attackTarget);
+        return player instanceof ServerPlayerEntity target && isActiveParticipant(target) ? target : null;
+    }
+
+    private static Vec3d diveVelocity(Vec3d position, Vec3d aim) {
+        Vec3d toward = aim.subtract(position);
+        if (toward.y >= -0.1) {
+            return new Vec3d(0.0, -SLAM_DIVE_SPEED, 0.0);
+        }
+        double distance = toward.length();
+        return toward.multiply(Math.min(1.0, SLAM_DIVE_SPEED / distance));
+    }
+
+    private void checkDirectDiveHit(ServerWorld world, Vec3d start, Vec3d end) {
+        Box path = new Box(start, end).expand(1.1, 0.35, 1.1);
+        ServerPlayerEntity victim = world.getEntitiesByClass(ServerPlayerEntity.class, path,
+                        player -> isActiveParticipant(player) && canSee(player)
+                                && touchesDive(player.getBoundingBox(), start, end))
+                .stream().min(Comparator.comparingDouble(player -> player.squaredDistanceTo(start))).orElse(null);
+        if (victim == null) {
+            return;
+        }
+        directDiveHit = victim.getUuid();
+        double previousY = victim.getVelocity().y;
+        if (victim.damage(getDamageSources().mobAttack(this), SLAM_DIRECT_DAMAGE)) {
+            Vec3d after = victim.getVelocity();
+            if (after.y > previousY) {
+                victim.setVelocity(after.x, previousY, after.z);
+                victim.velocityModified = true;
+            }
+        }
+    }
+
+    private static boolean touchesDive(Box player, Vec3d start, Vec3d end) {
+        Box catchBox = player.expand(0.65, 0.15, 0.65);
+        return catchBox.contains(start) || catchBox.contains(end) || catchBox.raycast(start, end).isPresent();
     }
 
     private void slamImpact(ServerWorld world) {
@@ -453,7 +746,8 @@ public final class MahoragaBossEntity extends HostileEntity {
         }
         for (ServerPlayerEntity player : world.getPlayers(player -> player.isAlive() && !player.isCreative()
                 && !player.isSpectator() && squaredDistanceTo(player) <= SLAM_RADIUS * SLAM_RADIUS)) {
-            if (player.damage(getDamageSources().mobAttack(this), 18.0f)) {
+            if (!player.getUuid().equals(directDiveHit)
+                    && player.damage(getDamageSources().mobAttack(this), SLAM_WAVE_DAMAGE)) {
                 Vec3d velocity = player.getVelocity();
                 player.setVelocity(velocity.x, Math.max(velocity.y, 0.68), velocity.z);
                 player.velocityModified = true;
@@ -503,7 +797,16 @@ public final class MahoragaBossEntity extends HostileEntity {
         }
         if (attack.isSlam()) {
             setNoGravity(false);
+            setVelocity(0.0, Math.min(0.0, getVelocity().y), 0.0);
+            slamAim = null;
+            lastDivePos = null;
+            directDiveHit = null;
         }
+        if (attack == Attack.WIDE_SWEEP && getDataTracker().get(WIDE_SWEEP_POSE) > 0) {
+            getDataTracker().set(WIDE_SWEEP_POSE, 0);
+        }
+        comboAttacks = null;
+        comboIndex = 0;
         attack = Attack.NONE;
         attackTarget = null;
         nextAttackTick = now + cooldown;
@@ -512,6 +815,7 @@ public final class MahoragaBossEntity extends HostileEntity {
     @Override
     public void onDeath(DamageSource source) {
         setNoGravity(false);
+        getDataTracker().set(WIDE_SWEEP_POSE, 0);
         super.onDeath(source);
     }
 
@@ -547,7 +851,8 @@ public final class MahoragaBossEntity extends HostileEntity {
             nbt.putLong("RitualAltar", altar.asLong());
         }
         nbt.putLong("LastEngagement", lastEngagement);
-        nbt.putBoolean("PhaseTwo", phaseTwo);
+        nbt.putInt("Phase", phase);
+        nbt.putInt("ProjectileAdaptation", projectileAdaptation);
         NbtList saved = new NbtList();
         participants.forEach((uuid, until) -> {
             NbtCompound entry = new NbtCompound();
@@ -564,7 +869,10 @@ public final class MahoragaBossEntity extends HostileEntity {
         altar = nbt.contains("RitualAltar", NbtElement.LONG_TYPE)
                 ? BlockPos.fromLong(nbt.getLong("RitualAltar")) : null;
         lastEngagement = nbt.getLong("LastEngagement");
-        phaseTwo = nbt.getBoolean("PhaseTwo");
+        phase = nbt.contains("Phase", NbtElement.INT_TYPE) ? MathHelper.clamp(nbt.getInt("Phase"), 1, 3)
+                : nbt.getBoolean("PhaseTwo") ? 2 : 1;
+        projectileAdaptation = phase == 3 ? MathHelper.clamp(nbt.getInt("ProjectileAdaptation"),
+                0, MAX_PROJECTILE_ADAPTATION) : 0;
         setNoGravity(false);
         refreshPhaseBar();
         participants.clear();
