@@ -29,7 +29,7 @@ final class RitualBattles extends PersistentState {
     private final Map<BlockPos, Battle> battles = new HashMap<>();
     private final Map<UUID, AirStrike> airStrikes = new HashMap<>();
 
-    private record Battle(UUID boss, ChunkPos chunk, Set<UUID> remaining, Set<UUID> fallen) {}
+    private record Battle(UUID boss, ChunkPos chunk, Set<UUID> remaining, Set<UUID> fallen, long returnUntil) {}
     private record AirStrike(UUID boss, long expires) {}
 
     static RitualBattles get(ServerWorld world) {
@@ -41,12 +41,12 @@ final class RitualBattles extends PersistentState {
     }
 
     void start(BlockPos altar, UUID boss, ChunkPos chunk, Set<UUID> participants) {
-        battles.put(altar, new Battle(boss, chunk, Set.copyOf(participants), Set.of()));
+        battles.put(altar, new Battle(boss, chunk, Set.copyOf(participants), Set.of(), 0L));
         markDirty();
     }
 
     void track(ServerWorld world, BlockPos altar, UUID boss, ChunkPos chunk, Set<UUID> remaining,
-               Set<UUID> fallen, boolean pursuing) {
+               Set<UUID> fallen, long returnUntil, boolean pursuing) {
         Battle old = battles.get(altar);
         if (old == null || !old.boss().equals(boss)) {
             return;
@@ -57,8 +57,9 @@ final class RitualBattles extends PersistentState {
             }
             world.getChunkManager().removeTicket(PURSUIT_TICKET, old.chunk(), TICKET_RADIUS, boss);
         }
-        if (!chunk.equals(old.chunk()) || !old.remaining().equals(remaining) || !old.fallen().equals(fallen)) {
-            battles.put(altar, new Battle(boss, chunk, Set.copyOf(remaining), Set.copyOf(fallen)));
+        if (!chunk.equals(old.chunk()) || !old.remaining().equals(remaining) || !old.fallen().equals(fallen)
+                || old.returnUntil() != returnUntil) {
+            battles.put(altar, new Battle(boss, chunk, Set.copyOf(remaining), Set.copyOf(fallen), returnUntil));
             markDirty();
         }
     }
@@ -81,10 +82,10 @@ final class RitualBattles extends PersistentState {
         if (now % 10 == 0) {
             for (var entry : battles.entrySet()) {
                 Battle battle = entry.getValue();
-                if (battle.remaining().isEmpty()) {
-                    continue;
-                }
-                boolean online = world.getPlayers().stream().anyMatch(player -> player.isAlive()
+                // Allow a dormant boss to finish the return window even if nobody is online.
+                boolean waitingForReturn = battle.returnUntil() > 0 && now <= battle.returnUntil() + 100;
+                boolean online = waitingForReturn || !battle.remaining().isEmpty()
+                        && world.getPlayers().stream().anyMatch(player -> player.isAlive()
                         && !player.isCreative() && !player.isSpectator()
                         && (battle.remaining().contains(player.getUuid()) || battle.fallen().contains(player.getUuid())
                             && insideReturnRadius(entry.getKey(), player.getPos())));
@@ -164,7 +165,8 @@ final class RitualBattles extends PersistentState {
                 ChunkPos chunk = entry.contains("Chunk", NbtElement.LONG_TYPE)
                         ? new ChunkPos(entry.getLong("Chunk")) : new ChunkPos(altar);
                 state.battles.put(altar, new Battle(entry.getUuid("Boss"), chunk,
-                        Set.copyOf(readRoster(entry, "Remaining")), Set.copyOf(readRoster(entry, "Fallen"))));
+                        Set.copyOf(readRoster(entry, "Remaining")), Set.copyOf(readRoster(entry, "Fallen")),
+                        entry.getLong("ReturnUntil")));
             }
         }
         return state;
@@ -180,6 +182,7 @@ final class RitualBattles extends PersistentState {
             entry.putLong("Chunk", battle.chunk().toLong());
             entry.put("Remaining", writeRoster(battle.remaining()));
             entry.put("Fallen", writeRoster(battle.fallen()));
+            entry.putLong("ReturnUntil", battle.returnUntil());
             entries.add(entry);
         });
         nbt.put("Battles", entries);

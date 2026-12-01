@@ -34,8 +34,12 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
 
     @Override
     protected boolean canHit(Entity entity) {
-        return entity instanceof ServerPlayerEntity player && getOwner() instanceof MahoragaBossEntity boss
-                && boss.isActiveParticipant(player) && super.canHit(entity);
+        if (!(entity instanceof ServerPlayerEntity player) || !super.canHit(entity)) {
+            return false;
+        }
+        Entity thrower = getOwner();
+        return (thrower instanceof MahoragaBossEntity boss && boss.isActiveParticipant(player))
+                || (thrower instanceof MahoragaCompanion companion && companion.canThrowAt(player));
     }
 
     @Override

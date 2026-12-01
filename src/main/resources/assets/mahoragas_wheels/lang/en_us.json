@@ -36,6 +36,7 @@
   "entity.mahoragas_wheels.mahoraga_boss": "Mahoraga",
   "entity.mahoragas_wheels.mahoraga_thrown_block": "Thrown Block",
   "boss.mahoragas_wheels.phase": "%s • Phase %s",
+  "boss.mahoragas_wheels.return_window": " • Return: %s s",
   "boss.mahoragas_wheels.projectile_resistance": " • Projectile resistance %s",
   "ritual.mahoragas_wheels.protected": "You cannot activate the altar here.",
   "ritual.mahoragas_wheels.incomplete": "The altar is incomplete. Check the 3×3 base and the four pillars.",

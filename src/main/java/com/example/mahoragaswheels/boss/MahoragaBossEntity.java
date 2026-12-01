@@ -52,6 +52,7 @@ public final class MahoragaBossEntity extends HostileEntity {
     private static final int MAX_PROJECTILE_ADAPTATION = 4;
     private static final int PROJECTILE_RESISTANCE_STEP = 15;
     private static final double NAVIGATION_RANGE = 64.0;
+    private static final int RETURN_WINDOW_TICKS = 30 * 20;
     private static final double SKY_LEAP_MIN_RISE = 8.0;
     private static final double SKY_LEAP_START_RANGE = 42.0;
     private static final double SKY_LEAP_SPEED = 3.2;
@@ -97,6 +98,8 @@ public final class MahoragaBossEntity extends HostileEntity {
     private final Set<UUID> participants = new HashSet<>();
     private final Set<UUID> fallenParticipants = new HashSet<>();
     private final Set<UUID> contributors = new HashSet<>();
+    private long returnUntil;
+    private int displayedReturnSeconds;
     private BlockPos altar;
     private long nextAttackTick;
     private long nextThrustTick;
@@ -204,6 +207,12 @@ public final class MahoragaBossEntity extends HostileEntity {
         UUID uuid = player.getUuid();
         if (participants.remove(uuid)) {
             fallenParticipants.add(uuid);
+            if (altar != null && participants.isEmpty() && getWorld() instanceof ServerWorld world) {
+                returnUntil = world.getTime() + RETURN_WINDOW_TICKS;
+                RitualBattles.get(world).track(world, altar, getUuid(), getChunkPos(), participants, fallenParticipants,
+                        returnUntil, true);
+                refreshReturnBar(world.getTime());
+            }
         }
     }
 
@@ -214,14 +223,16 @@ public final class MahoragaBossEntity extends HostileEntity {
         UUID uuid = player.getUuid();
         if (altar == null) {
             participants.add(uuid);
-        } else if (!participants.isEmpty() && !RitualBattles.insideReturnRadius(altar, getPos())
+        } else if (canResume(!participants.isEmpty(), returnUntil, getWorld().getTime())
+                && !RitualBattles.insideReturnRadius(altar, getPos())
                 && fallenParticipants.remove(uuid)) {
             participants.add(uuid);
+            clearReturnWindow();
         }
     }
 
     private void restoreReturningParticipants(ServerWorld world) {
-        if (altar == null || participants.isEmpty()) {
+        if (altar == null || !canResume(!participants.isEmpty(), returnUntil, world.getTime())) {
             return;
         }
         fallenParticipants.removeIf(uuid -> {
@@ -232,6 +243,21 @@ public final class MahoragaBossEntity extends HostileEntity {
             }
             return false;
         });
+        if (!participants.isEmpty()) {
+            clearReturnWindow();
+        }
+    }
+
+    private static boolean canResume(boolean hasParticipants, long deadline, long now) {
+        return hasParticipants || deadline > now;
+    }
+
+    private void clearReturnWindow() {
+        if (returnUntil != 0L || displayedReturnSeconds != 0) {
+            returnUntil = 0L;
+            displayedReturnSeconds = 0;
+            refreshPhaseBar();
+        }
     }
 
     @Override
@@ -322,11 +348,11 @@ public final class MahoragaBossEntity extends HostileEntity {
         if (!(getWorld() instanceof ServerWorld world) || !isAlive()) {
             return;
         }
-        if (altar != null && participants.isEmpty()) {
+        long now = world.getTime();
+        if (altar != null && !canResume(!participants.isEmpty(), returnUntil, now)) {
             retreatToShadow(world);
             return;
         }
-        long now = world.getTime();
         if (clearSweepPoseTick > 0 && now >= clearSweepPoseTick) {
             getDataTracker().set(WIDE_SWEEP_POSE, 0);
             clearSweepPoseTick = 0;
@@ -336,12 +362,20 @@ public final class MahoragaBossEntity extends HostileEntity {
         ServerPlayerEntity target = nearestParticipant(world);
         if (altar != null) {
             RitualBattles.get(world).track(world, altar, getUuid(), getChunkPos(), participants,
-                    fallenParticipants, target != null);
+                    fallenParticipants, returnUntil, target != null || returnUntil > now);
         }
+        refreshReturnBar(now);
         setTarget(target);
         trackPursuit(target, now);
         if (pursuitLeap && isOnGround() && getVelocity().y <= 0.0) {
             pursuitLeap = false;
+        }
+        if (altar != null && participants.isEmpty()) {
+            if (attack != Attack.NONE) {
+                finishAttack(now, 15);
+            }
+            getNavigation().stop();
+            return;
         }
         if (attack.isSlam()) {
             tickSlam(world, now);
@@ -507,8 +541,19 @@ public final class MahoragaBossEntity extends HostileEntity {
             title.append(Text.translatable("boss.mahoragas_wheels.projectile_resistance",
                     projectileResistance(projectileAdaptation) + "%"));
         }
+        if (displayedReturnSeconds > 0) {
+            title.append(Text.translatable("boss.mahoragas_wheels.return_window", displayedReturnSeconds));
+        }
         bossBar.setName(title);
         bossBar.setColor(phase == 3 ? BossBar.Color.RED : phase == 2 ? BossBar.Color.PURPLE : BossBar.Color.YELLOW);
+    }
+
+    private void refreshReturnBar(long now) {
+        int seconds = returnUntil > now ? (int) ((returnUntil - now + 19L) / 20L) : 0;
+        if (seconds != displayedReturnSeconds) {
+            displayedReturnSeconds = seconds;
+            refreshPhaseBar();
+        }
     }
 
     private boolean chooseAdvancedAttack(ServerWorld world, ServerPlayerEntity target, double distance, long now) {
@@ -1188,6 +1233,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         nbt.put("Participants", RitualBattles.writeRoster(participants));
         nbt.put("FallenParticipants", RitualBattles.writeRoster(fallenParticipants));
         nbt.put("Contributors", RitualBattles.writeRoster(contributors));
+        nbt.putLong("ReturnUntil", returnUntil);
     }
 
     @Override
@@ -1208,5 +1254,6 @@ public final class MahoragaBossEntity extends HostileEntity {
         fallenParticipants.addAll(RitualBattles.readRoster(nbt, "FallenParticipants"));
         contributors.clear();
         contributors.addAll(RitualBattles.readRoster(nbt, "Contributors"));
+        returnUntil = participants.isEmpty() ? nbt.getLong("ReturnUntil") : 0L;
     }
 }
