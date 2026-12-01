@@ -2,6 +2,7 @@ package com.example.mahoragaswheels.boss;
 
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -24,10 +25,11 @@ final class RitualBattles extends PersistentState {
     private static final ChunkTicketType<UUID> PURSUIT_TICKET =
             ChunkTicketType.create("mahoragas_wheels_pursuit", Comparator.<UUID>naturalOrder(), 40);
     private static final int TICKET_RADIUS = 2;
+    private static final double RETURN_RADIUS = 96.0;
     private final Map<BlockPos, Battle> battles = new HashMap<>();
     private final Map<UUID, AirStrike> airStrikes = new HashMap<>();
 
-    private record Battle(UUID boss, ChunkPos chunk, Set<UUID> remaining) {}
+    private record Battle(UUID boss, ChunkPos chunk, Set<UUID> remaining, Set<UUID> fallen) {}
     private record AirStrike(UUID boss, long expires) {}
 
     static RitualBattles get(ServerWorld world) {
@@ -39,11 +41,12 @@ final class RitualBattles extends PersistentState {
     }
 
     void start(BlockPos altar, UUID boss, ChunkPos chunk, Set<UUID> participants) {
-        battles.put(altar, new Battle(boss, chunk, Set.copyOf(participants)));
+        battles.put(altar, new Battle(boss, chunk, Set.copyOf(participants), Set.of()));
         markDirty();
     }
 
-    void track(ServerWorld world, BlockPos altar, UUID boss, ChunkPos chunk, Set<UUID> remaining, boolean pursuing) {
+    void track(ServerWorld world, BlockPos altar, UUID boss, ChunkPos chunk, Set<UUID> remaining,
+               Set<UUID> fallen, boolean pursuing) {
         Battle old = battles.get(altar);
         if (old == null || !old.boss().equals(boss)) {
             return;
@@ -54,10 +57,14 @@ final class RitualBattles extends PersistentState {
             }
             world.getChunkManager().removeTicket(PURSUIT_TICKET, old.chunk(), TICKET_RADIUS, boss);
         }
-        if (!chunk.equals(old.chunk()) || !old.remaining().equals(remaining)) {
-            battles.put(altar, new Battle(boss, chunk, Set.copyOf(remaining)));
+        if (!chunk.equals(old.chunk()) || !old.remaining().equals(remaining) || !old.fallen().equals(fallen)) {
+            battles.put(altar, new Battle(boss, chunk, Set.copyOf(remaining), Set.copyOf(fallen)));
             markDirty();
         }
+    }
+
+    static boolean insideReturnRadius(BlockPos altar, Vec3d position) {
+        return position.squaredDistanceTo(Vec3d.ofCenter(altar)) <= RETURN_RADIUS * RETURN_RADIUS;
     }
 
     void end(ServerWorld world, BlockPos altar, UUID boss) {
@@ -72,9 +79,15 @@ final class RitualBattles extends PersistentState {
     void tick(ServerWorld world) {
         long now = world.getTime();
         if (now % 10 == 0) {
-            for (Battle battle : battles.values()) {
+            for (var entry : battles.entrySet()) {
+                Battle battle = entry.getValue();
+                if (battle.remaining().isEmpty()) {
+                    continue;
+                }
                 boolean online = world.getPlayers().stream().anyMatch(player -> player.isAlive()
-                        && !player.isCreative() && !player.isSpectator() && battle.remaining().contains(player.getUuid()));
+                        && !player.isCreative() && !player.isSpectator()
+                        && (battle.remaining().contains(player.getUuid()) || battle.fallen().contains(player.getUuid())
+                            && insideReturnRadius(entry.getKey(), player.getPos())));
                 if (online) {
                     world.getChunkManager().addTicket(PURSUIT_TICKET, battle.chunk(), TICKET_RADIUS, battle.boss());
                 }
@@ -94,6 +107,28 @@ final class RitualBattles extends PersistentState {
             }
             return false;
         });
+    }
+
+    static Set<UUID> readRoster(NbtCompound nbt, String key) {
+        Set<UUID> players = new HashSet<>();
+        NbtList roster = nbt.getList(key, NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < roster.size(); i++) {
+            NbtCompound player = roster.getCompound(i);
+            if (player.containsUuid("Player")) {
+                players.add(player.getUuid("Player"));
+            }
+        }
+        return players;
+    }
+
+    static NbtList writeRoster(Set<UUID> players) {
+        NbtList roster = new NbtList();
+        for (UUID uuid : players) {
+            NbtCompound player = new NbtCompound();
+            player.putUuid("Player", uuid);
+            roster.add(player);
+        }
+        return roster;
     }
 
     void pinFlight(ServerWorld world, ServerPlayerEntity player, UUID boss) {
@@ -128,15 +163,8 @@ final class RitualBattles extends PersistentState {
                 BlockPos altar = BlockPos.fromLong(entry.getLong("Altar"));
                 ChunkPos chunk = entry.contains("Chunk", NbtElement.LONG_TYPE)
                         ? new ChunkPos(entry.getLong("Chunk")) : new ChunkPos(altar);
-                var participants = new java.util.HashSet<UUID>();
-                NbtList roster = entry.getList("Remaining", NbtElement.COMPOUND_TYPE);
-                for (int j = 0; j < roster.size(); j++) {
-                    NbtCompound player = roster.getCompound(j);
-                    if (player.containsUuid("Player")) {
-                        participants.add(player.getUuid("Player"));
-                    }
-                }
-                state.battles.put(altar, new Battle(entry.getUuid("Boss"), chunk, Set.copyOf(participants)));
+                state.battles.put(altar, new Battle(entry.getUuid("Boss"), chunk,
+                        Set.copyOf(readRoster(entry, "Remaining")), Set.copyOf(readRoster(entry, "Fallen"))));
             }
         }
         return state;
@@ -150,13 +178,8 @@ final class RitualBattles extends PersistentState {
             entry.putLong("Altar", altar.asLong());
             entry.putUuid("Boss", battle.boss());
             entry.putLong("Chunk", battle.chunk().toLong());
-            NbtList roster = new NbtList();
-            for (UUID uuid : battle.remaining()) {
-                NbtCompound player = new NbtCompound();
-                player.putUuid("Player", uuid);
-                roster.add(player);
-            }
-            entry.put("Remaining", roster);
+            entry.put("Remaining", writeRoster(battle.remaining()));
+            entry.put("Fallen", writeRoster(battle.fallen()));
             entries.add(entry);
         });
         nbt.put("Battles", entries);

@@ -47,10 +47,17 @@ public final class MahoragaRitual implements ModInitializer {
             EntityType.Builder.<MahoragaThrownBlock>create(MahoragaThrownBlock::new, SpawnGroup.MISC)
                     .setDimensions(0.65f, 0.65f).maxTrackingRange(8).trackingTickInterval(1).disableSaving()
                     .build(MahoragasWheels.MOD_ID + ":mahoraga_thrown_block"));
+    public static final EntityType<MahoragaCompanion> COMPANION = Registry.register(
+            Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_companion"),
+            EntityType.Builder.<MahoragaCompanion>create(MahoragaCompanion::new, SpawnGroup.CREATURE)
+                    .setDimensions(1.05f, 2.65f).maxTrackingRange(8).disableSaving()
+                    .build(MahoragasWheels.MOD_ID + ":mahoraga_companion"));
 
     @Override
     public void onInitialize() {
         FabricDefaultAttributeRegistry.register(BOSS, MahoragaBossEntity.createAttributes());
+        FabricDefaultAttributeRegistry.register(COMPANION, MahoragaCompanion.createAttributes());
+        CompanionShadows.register();
         ServerTickEvents.END_WORLD_TICK.register(world -> RitualBattles.get(world).tick(world));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity instanceof ServerPlayerEntity player) {

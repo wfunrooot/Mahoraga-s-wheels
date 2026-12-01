@@ -26,7 +26,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
-import net.minecraft.nbt.NbtList;
 import net.minecraft.particle.BlockStateParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKeys;
@@ -96,6 +95,8 @@ public final class MahoragaBossEntity extends HostileEntity {
     private final ServerBossBar bossBar = new ServerBossBar(
             Text.translatable(PHASE_TITLE, getDisplayName(), 1), BossBar.Color.YELLOW, BossBar.Style.PROGRESS);
     private final Set<UUID> participants = new HashSet<>();
+    private final Set<UUID> fallenParticipants = new HashSet<>();
+    private final Set<UUID> contributors = new HashSet<>();
     private BlockPos altar;
     private long nextAttackTick;
     private long nextThrustTick;
@@ -200,13 +201,37 @@ public final class MahoragaBossEntity extends HostileEntity {
     }
 
     void defeatParticipant(ServerPlayerEntity player) {
-        participants.remove(player.getUuid());
+        UUID uuid = player.getUuid();
+        if (participants.remove(uuid)) {
+            fallenParticipants.add(uuid);
+        }
     }
 
     private void engage(ServerPlayerEntity player) {
-        if (altar == null && isEligible(player)) {
-            participants.add(player.getUuid());
+        if (!isEligible(player)) {
+            return;
         }
+        UUID uuid = player.getUuid();
+        if (altar == null) {
+            participants.add(uuid);
+        } else if (!participants.isEmpty() && !RitualBattles.insideReturnRadius(altar, getPos())
+                && fallenParticipants.remove(uuid)) {
+            participants.add(uuid);
+        }
+    }
+
+    private void restoreReturningParticipants(ServerWorld world) {
+        if (altar == null || participants.isEmpty()) {
+            return;
+        }
+        fallenParticipants.removeIf(uuid -> {
+            if (world.getPlayerByUuid(uuid) instanceof ServerPlayerEntity player && isEligible(player)
+                    && RitualBattles.insideReturnRadius(altar, player.getPos())) {
+                participants.add(uuid);
+                return true;
+            }
+            return false;
+        });
     }
 
     @Override
@@ -228,6 +253,9 @@ public final class MahoragaBossEntity extends HostileEntity {
         boolean damaged = super.damage(source, amount);
         if (damaged && source.getAttacker() instanceof ServerPlayerEntity player) {
             engage(player);
+            if (getHealth() < before && participants.contains(player.getUuid())) {
+                contributors.add(player.getUuid());
+            }
         }
         if (adapt && damaged && getHealth() < before && isAlive() && projectileAdaptation < MAX_PROJECTILE_ADAPTATION) {
             projectileAdaptation++;
@@ -304,9 +332,11 @@ public final class MahoragaBossEntity extends HostileEntity {
             clearSweepPoseTick = 0;
         }
         updatePhase(world, now);
+        restoreReturningParticipants(world);
         ServerPlayerEntity target = nearestParticipant(world);
         if (altar != null) {
-            RitualBattles.get(world).track(world, altar, getUuid(), getChunkPos(), participants, target != null);
+            RitualBattles.get(world).track(world, altar, getUuid(), getChunkPos(), participants,
+                    fallenParticipants, target != null);
         }
         setTarget(target);
         trackPursuit(target, now);
@@ -1080,11 +1110,19 @@ public final class MahoragaBossEntity extends HostileEntity {
 
     @Override
     public void onDeath(DamageSource source) {
+        boolean playerVictory = playerHitTimer > 0 || source.getAttacker() instanceof ServerPlayerEntity;
         setNoGravity(false);
         pursuitLeap = false;
         getDataTracker().set(WIDE_SWEEP_POSE, 0);
         super.onDeath(source);
         if (getWorld() instanceof ServerWorld world) {
+            if (altar != null && playerVictory) {
+                if (source.getAttacker() instanceof ServerPlayerEntity player
+                        && (participants.contains(player.getUuid()) || fallenParticipants.contains(player.getUuid()))) {
+                    contributors.add(player.getUuid());
+                }
+                CompanionShadows.get(world).recordVictory(contributors);
+            }
             world.playSound(null, getX(), getY(), getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_BREAK,
                     SoundCategory.HOSTILE, 1.8f, 0.55f);
         }
@@ -1147,13 +1185,9 @@ public final class MahoragaBossEntity extends HostileEntity {
         nbt.putInt("Phase", phase);
         nbt.putInt("ProjectileAdaptation", projectileAdaptation);
         nbt.putBoolean("PendingCrossbar", pendingCrossbar);
-        NbtList saved = new NbtList();
-        participants.forEach(uuid -> {
-            NbtCompound entry = new NbtCompound();
-            entry.putUuid("Player", uuid);
-            saved.add(entry);
-        });
-        nbt.put("Participants", saved);
+        nbt.put("Participants", RitualBattles.writeRoster(participants));
+        nbt.put("FallenParticipants", RitualBattles.writeRoster(fallenParticipants));
+        nbt.put("Contributors", RitualBattles.writeRoster(contributors));
     }
 
     @Override
@@ -1169,12 +1203,10 @@ public final class MahoragaBossEntity extends HostileEntity {
         setNoGravity(false);
         refreshPhaseBar();
         participants.clear();
-        NbtList saved = nbt.getList("Participants", NbtElement.COMPOUND_TYPE);
-        for (int i = 0; i < saved.size(); i++) {
-            NbtCompound entry = saved.getCompound(i);
-            if (entry.containsUuid("Player")) {
-                participants.add(entry.getUuid("Player"));
-            }
-        }
+        participants.addAll(RitualBattles.readRoster(nbt, "Participants"));
+        fallenParticipants.clear();
+        fallenParticipants.addAll(RitualBattles.readRoster(nbt, "FallenParticipants"));
+        contributors.clear();
+        contributors.addAll(RitualBattles.readRoster(nbt, "Contributors"));
     }
 }
