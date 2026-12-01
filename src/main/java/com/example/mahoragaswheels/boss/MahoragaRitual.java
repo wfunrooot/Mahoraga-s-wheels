@@ -1,7 +1,10 @@
 package com.example.mahoragaswheels.boss;
 
 import com.example.mahoragaswheels.MahoragasWheels;
+import java.util.List;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.block.Blocks;
@@ -29,6 +32,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.World;
 
 public final class MahoragaRitual implements ModInitializer {
+    private static final double PARTICIPANT_RADIUS = 32.0;
     public static final Item BROKEN_CROSSBAR = Registry.register(
             Registries.ITEM, new Identifier(MahoragasWheels.MOD_ID, "broken_dharma_crossbar"),
             new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
@@ -47,6 +51,13 @@ public final class MahoragaRitual implements ModInitializer {
     @Override
     public void onInitialize() {
         FabricDefaultAttributeRegistry.register(BOSS, MahoragaBossEntity.createAttributes());
+        ServerTickEvents.END_WORLD_TICK.register(world -> RitualBattles.get(world).tick(world));
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof ServerPlayerEntity player) {
+                ServerWorld world = player.getServerWorld();
+                RitualBattles.get(world).onPlayerDeath(world, player, source);
+            }
+        });
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
             ItemStack stack = player.getStackInHand(hand);
             BlockPos center = hit.getBlockPos();
@@ -80,6 +91,14 @@ public final class MahoragaRitual implements ModInitializer {
             tell(player, "active");
             return;
         }
+        Vec3d altarCenter = Vec3d.ofCenter(center);
+        List<ServerPlayerEntity> participants = world.getPlayers(candidate -> candidate.isAlive()
+                && !candidate.isCreative() && !candidate.isSpectator()
+                && candidate.squaredDistanceTo(altarCenter) <= PARTICIPANT_RADIUS * PARTICIPANT_RADIUS);
+        if (participants.isEmpty()) {
+            tell(player, "no_participants");
+            return;
+        }
         MahoragaBossEntity boss = BOSS.create(world);
         if (boss == null) {
             tell(player, "blocked");
@@ -90,12 +109,12 @@ public final class MahoragaRitual implements ModInitializer {
             tell(player, "blocked");
             return;
         }
-        boss.beginBattle(center, player);
+        boss.beginBattle(center, participants);
         if (!world.spawnEntity(boss)) {
             tell(player, "blocked");
             return;
         }
-        battles.start(center, boss.getUuid());
+        battles.start(center, boss.getUuid(), boss.getChunkPos(), boss.remainingParticipants());
         if (!player.getAbilities().creativeMode) {
             catalyst.decrement(1);
         }

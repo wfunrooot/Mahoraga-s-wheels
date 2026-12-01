@@ -34,6 +34,7 @@
   "ritual.mahoragas_wheels.incomplete": "Алтарь не завершён: проверь основание 3×3 и четыре столба.",
   "ritual.mahoragas_wheels.peaceful": "Для призыва Махораги нужна сложность выше мирной.",
   "ritual.mahoragas_wheels.active": "У этого алтаря уже идёт бой.",
+  "ritual.mahoragas_wheels.no_participants": "Рядом с алтарём нужен хотя бы один игрок в выживании или приключении.",
   "ritual.mahoragas_wheels.blocked": "Освободи место рядом с алтарём для призыва.",
   "ritual.mahoragas_wheels.success": "Ритуал начался. Махорага призван.",
   "screen.mahoragas_wheels.checklist.count": "Обычные ветки  %s / %s",

@@ -34,6 +34,7 @@
   "ritual.mahoragas_wheels.incomplete": "The altar is incomplete. Check the 3×3 base and the four pillars.",
   "ritual.mahoragas_wheels.peaceful": "Summoning Mahoraga requires a difficulty above Peaceful.",
   "ritual.mahoragas_wheels.active": "This altar already has an active battle.",
+  "ritual.mahoragas_wheels.no_participants": "At least one Survival or Adventure player must be near the altar.",
   "ritual.mahoragas_wheels.blocked": "Clear space next to the altar for the summon.",
   "ritual.mahoragas_wheels.success": "The ritual has begun. Mahoraga has been summoned.",
   "screen.mahoragas_wheels.checklist.count": "Standard branches  %s / %s",
