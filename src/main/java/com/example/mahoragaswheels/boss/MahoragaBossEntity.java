@@ -30,7 +30,10 @@ public final class MahoragaBossEntity extends HostileEntity {
     private static final double SLASH_RANGE = 3.6;
     private static final double RUSH_RANGE = 12.0;
     private static final double RUSH_HIT_RANGE = 2.6;
+    private static final double RUSH_SPEED = 1.10;
     private static final int RUSH_TICKS = 10;
+    private static final int SLASH_RECOVERY_TICKS = 20;
+    private static final int RUSH_RECOVERY_TICKS = 34;
     private static final int PARTICIPANT_TICKS = 20 * 45;
     private static final int ABANDONED_TICKS = 20 * 120;
     private static final String PHASE_TITLE = "boss.mahoragas_wheels.phase";
@@ -57,7 +60,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         return createHostileAttributes()
                 .add(EntityAttributes.GENERIC_MAX_HEALTH, 180.0)
                 .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 12.0)
-                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.26)
+                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
                 .add(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, 0.85)
                 .add(EntityAttributes.GENERIC_FOLLOW_RANGE, ARENA_RADIUS);
     }
@@ -218,7 +221,7 @@ public final class MahoragaBossEntity extends HostileEntity {
             if (squaredDistanceTo(target) <= SLASH_RANGE * SLASH_RANGE && canSee(target)) {
                 tryAttack(target);
             }
-            finishAttack(now, 24);
+            finishAttack(now, SLASH_RECOVERY_TICKS);
         } else if (squaredDistanceTo(target) <= RUSH_RANGE * RUSH_RANGE && canSee(target)) {
             rushDirection = target.getPos().subtract(getPos()).multiply(1.0, 0.0, 1.0).normalize();
             attack = Attack.RUSH;
@@ -234,15 +237,15 @@ public final class MahoragaBossEntity extends HostileEntity {
         if (squaredDistanceTo(target) <= RUSH_HIT_RANGE * RUSH_HIT_RANGE && canSee(target)) {
             swingHand(Hand.MAIN_HAND);
             tryAttack(target);
-            finishAttack(now, 42);
+            finishAttack(now, RUSH_RECOVERY_TICKS);
             return;
         }
         if (attackTicks <= 0 || (attackTicks < RUSH_TICKS && horizontalCollision)) {
-            finishAttack(now, 42);
+            finishAttack(now, RUSH_RECOVERY_TICKS);
             return;
         }
         attackTicks--;
-        setVelocity(rushDirection.x * 1.02, getVelocity().y, rushDirection.z * 1.02);
+        setVelocity(rushDirection.x * RUSH_SPEED, getVelocity().y, rushDirection.z * RUSH_SPEED);
     }
 
     private void finishAttack(long now, int cooldown) {
