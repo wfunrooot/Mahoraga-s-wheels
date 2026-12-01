@@ -10,6 +10,7 @@ import java.util.UUID;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.MovementType;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -51,7 +52,12 @@ public final class MahoragaBossEntity extends HostileEntity {
     private static final float PHASE_THREE_HEALTH = 0.35f;
     private static final int MAX_PROJECTILE_ADAPTATION = 4;
     private static final int PROJECTILE_RESISTANCE_STEP = 15;
-    private static final double ARENA_RADIUS = 32.0;
+    private static final double ARENA_RADIUS = 96.0;
+    private static final double WALK_SPEED = 0.35;
+    private static final double CHASE_SPEED = 1.65;
+    private static final double PURSUIT_JUMP_VELOCITY = 1.20;
+    private static final float PROJECTILE_DODGE_CHANCE = 0.15f;
+    private static final int TROPHY_DROP_TICK = 19;
     private static final double SLASH_RANGE = 3.6;
     private static final double WIDE_SWEEP_RANGE = 6.5;
     private static final int WIDE_SWEEP_WINDUP = 16;
@@ -111,6 +117,12 @@ public final class MahoragaBossEntity extends HostileEntity {
     private Vec3d slamAim;
     private Vec3d lastDivePos;
     private UUID directDiveHit;
+    private UUID pursuitTarget;
+    private Vec3d lastTargetPosition;
+    private long sprintUntil;
+    private long nextPursuitJumpTick;
+    private boolean pursuitLeap;
+    private boolean pendingCrossbar;
 
     private enum Attack {
         NONE, SLASH, WIDE_SWEEP, COMBO, RUSH_WINDUP, RUSH, THRUST, BLOCK_THROW,
@@ -130,7 +142,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         return createHostileAttributes()
                 .add(EntityAttributes.GENERIC_MAX_HEALTH, 180.0)
                 .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 12.0)
-                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.30)
+                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, WALK_SPEED)
                 .add(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, 0.85)
                 .add(EntityAttributes.GENERIC_FOLLOW_RANGE, ARENA_RADIUS);
     }
@@ -185,8 +197,16 @@ public final class MahoragaBossEntity extends HostileEntity {
 
     @Override
     public boolean damage(DamageSource source, float amount) {
-        boolean adapt = phase == 3 && source.getAttacker() instanceof ServerPlayerEntity
-                && source.isIn(DamageTypeTags.IS_PROJECTILE);
+        boolean projectile = source.isIn(DamageTypeTags.IS_PROJECTILE);
+        if (projectile && phase < 3 && amount > 0.0f && isAlive() && !isInvulnerableTo(source)
+                && getWorld() instanceof ServerWorld world && (isOnGround() || isTouchingWater())
+                && getRandom().nextFloat() < PROJECTILE_DODGE_CHANCE && dodgeProjectile(world, source)) {
+            if (source.getAttacker() instanceof ServerPlayerEntity player) {
+                engage(player);
+            }
+            return false;
+        }
+        boolean adapt = projectile && phase == 3 && source.getAttacker() instanceof ServerPlayerEntity;
         float before = getHealth();
         if (adapt) {
             amount *= 1.0f - projectileResistance(projectileAdaptation) / 100.0f;
@@ -203,6 +223,38 @@ public final class MahoragaBossEntity extends HostileEntity {
         return damaged;
     }
 
+    private boolean dodgeProjectile(ServerWorld world, DamageSource source) {
+        if (source.getSource() == null) {
+            return false;
+        }
+        Vec3d shot = source.getSource().getVelocity().multiply(1.0, 0.0, 1.0).normalize();
+        if (shot.lengthSquared() < 0.01) {
+            shot = getRotationVec(1.0f).multiply(1.0, 0.0, 1.0).normalize();
+        }
+        Vec3d step = new Vec3d(-shot.z, 0.0, shot.x).multiply(getRandom().nextBoolean() ? 1.35 : -1.35);
+        if (step.lengthSquared() < 0.01) {
+            return false;
+        }
+        if (!world.isSpaceEmpty(this, getBoundingBox().offset(step))) {
+            step = step.negate();
+            if (!world.isSpaceEmpty(this, getBoundingBox().offset(step))) {
+                return false;
+            }
+        }
+        Vec3d before = getPos();
+        move(MovementType.SELF, step);
+        if (getPos().squaredDistanceTo(before) < 0.25) {
+            return false;
+        }
+        if (attack != Attack.NONE) {
+            finishAttack(world.getTime(), 10);
+        }
+        world.spawnParticles(ParticleTypes.CLOUD, before.x, before.y + 0.6, before.z,
+                16, 0.35, 0.45, 0.35, 0.06);
+        playSound(SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 0.8f, 1.6f);
+        return true;
+    }
+
     private static int projectileResistance(int steps) {
         return MathHelper.clamp(steps, 0, MAX_PROJECTILE_ADAPTATION) * PROJECTILE_RESISTANCE_STEP;
     }
@@ -214,7 +266,12 @@ public final class MahoragaBossEntity extends HostileEntity {
 
     @Override
     public boolean handleFallDamage(float fallDistance, float damageMultiplier, DamageSource source) {
-        return attack != Attack.SLAM_DIVE && super.handleFallDamage(fallDistance, damageMultiplier, source);
+        return !pursuitLeap && attack != Attack.SLAM_DIVE && super.handleFallDamage(fallDistance, damageMultiplier, source);
+    }
+
+    @Override
+    public boolean canBreatheInWater() {
+        return true;
     }
 
     @Override
@@ -231,6 +288,10 @@ public final class MahoragaBossEntity extends HostileEntity {
         updatePhase(world, now);
         ServerPlayerEntity target = nearestParticipant(world, now);
         setTarget(target);
+        trackPursuit(target, now);
+        if (pursuitLeap && isOnGround() && getVelocity().y <= 0.0) {
+            pursuitLeap = false;
+        }
         if (attack.isSlam()) {
             if (target != null) {
                 lastEngagement = now;
@@ -251,7 +312,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         }
 
         lastEngagement = now;
-        if (altar != null && !altar.isWithinDistance(getPos(), ARENA_RADIUS + 2.0)) {
+        if (altar != null && !withinArena(getPos(), ARENA_RADIUS + 2.0)) {
             if (attack != Attack.NONE) {
                 finishAttack(now, 15);
             }
@@ -266,6 +327,11 @@ public final class MahoragaBossEntity extends HostileEntity {
         getLookControl().lookAt(target, 35.0f, 35.0f);
         double distance = squaredDistanceTo(target);
         if (now >= nextAttackTick && canSee(target)) {
+            if (prioritizeWideSweep(distance, target.getY() - getY(), now >= nextWideSweepTick)) {
+                startAttack(world, target, Attack.WIDE_SWEEP, WIDE_SWEEP_WINDUP);
+                nextWideSweepTick = now + 20 * 5;
+                return;
+            }
             if (phase >= 2 && chooseAdvancedAttack(world, target, distance, now)) {
                 return;
             }
@@ -278,11 +344,84 @@ public final class MahoragaBossEntity extends HostileEntity {
                 return;
             }
         }
+        if (pursueFast(world, target, now)) {
+            return;
+        }
         if (distance <= SLASH_RANGE * SLASH_RANGE) {
             getNavigation().stop();
         } else if (now % 8 == 0) {
             getNavigation().startMovingTo(target, 1.0);
         }
+    }
+
+    private static boolean prioritizeWideSweep(double distanceSquared, double dy, boolean ready) {
+        double horizontalSquared = distanceSquared - dy * dy;
+        return ready && distanceSquared > SLASH_RANGE * SLASH_RANGE
+                && Math.abs(dy) <= 2.5 && horizontalSquared <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE;
+    }
+
+    private void trackPursuit(ServerPlayerEntity target, long now) {
+        if (target == null) {
+            pursuitTarget = null;
+            lastTargetPosition = null;
+            sprintUntil = 0;
+            return;
+        }
+        Vec3d current = target.getPos();
+        if (!target.getUuid().equals(pursuitTarget)) {
+            pursuitTarget = target.getUuid();
+            sprintUntil = 0;
+        } else {
+            Vec3d outward = current.subtract(getPos()).multiply(1.0, 0.0, 1.0).normalize();
+            if (current.subtract(lastTargetPosition).dotProduct(outward) > 0.16) {
+                sprintUntil = now + 12;
+            }
+        }
+        if (target.isFallFlying()) {
+            sprintUntil = now + 12;
+        }
+        lastTargetPosition = current;
+    }
+
+    private boolean pursueFast(ServerWorld world, ServerPlayerEntity target, long now) {
+        Vec3d delta = target.getPos().subtract(getPos());
+        Vec3d horizontal = delta.multiply(1.0, 0.0, 1.0);
+        double distance = horizontal.length();
+        Vec3d direction = horizontal.normalize();
+        boolean fleeing = now < sprintUntil;
+        if (isTouchingWater() && delta.lengthSquared() > 5.0 * 5.0 && canSee(target)) {
+            Vec3d swim = delta.normalize().multiply(Math.min(CHASE_SPEED, delta.length() - 3.0));
+            if (world.isSpaceEmpty(this, getBoundingBox().offset(swim))) {
+                getNavigation().stop();
+                setVelocity(swim);
+                return true;
+            }
+        }
+        if (isOnGround() && !isTouchingWater() && now >= nextPursuitJumpTick && distance <= 18.0
+                && (delta.y > 2.8 || fleeing && horizontalCollision)
+                && world.isSpaceEmpty(this, getBoundingBox().offset(0, PURSUIT_JUMP_VELOCITY, 0))) {
+            getNavigation().stop();
+            pursuitLeap = true;
+            nextPursuitJumpTick = now + 30;
+            double push = Math.min(1.0, distance * 0.22);
+            setVelocity(direction.x * push, PURSUIT_JUMP_VELOCITY, direction.z * push);
+            return true;
+        }
+        if (pursuitLeap && !isOnGround()) {
+            getNavigation().stop();
+            double steer = Math.min(fleeing ? 1.0 : 0.75, Math.max(0.0, distance - 1.8) * 0.22);
+            setVelocity(direction.x * steer, getVelocity().y, direction.z * steer);
+            return true;
+        }
+        if (fleeing && distance >= 10.0 && isOnGround() && !isTouchingWater() && canSee(target)) {
+            Vec3d sprint = direction.multiply(CHASE_SPEED);
+            if (world.isSpaceEmpty(this, getBoundingBox().offset(sprint))) {
+                getNavigation().stop();
+                setVelocity(sprint.x, getVelocity().y, sprint.z);
+                return true;
+            }
+        }
+        return false;
     }
 
     private void updatePhase(ServerWorld world, long now) {
@@ -338,7 +477,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         if (now >= nextWideSweepTick && distance <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
             available.add(Attack.WIDE_SWEEP);
         }
-        if (phase == 3 && now >= nextComboTick && distance <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
+        if (phase == 3 && now >= nextComboTick && distance <= SLASH_RANGE * SLASH_RANGE) {
             available.add(Attack.COMBO);
         }
         if (now >= nextThrowTick && distance >= 5.0 * 5.0 && distance <= THROW_RANGE * THROW_RANGE) {
@@ -396,14 +535,22 @@ public final class MahoragaBossEntity extends HostileEntity {
     }
 
     private void finishMeleeStrike(ServerWorld world, long now, int cooldown) {
-        if (comboAttacks != null && comboIndex + 1 < comboAttacks.length
-                && getTarget() instanceof ServerPlayerEntity target && isActiveParticipant(target)
-                && squaredDistanceTo(target) <= WIDE_SWEEP_RANGE * WIDE_SWEEP_RANGE) {
-            comboIndex++;
-            startComboStrike(world, target);
-        } else {
-            finishAttack(now, cooldown);
+        if (comboAttacks != null && getTarget() instanceof ServerPlayerEntity target
+                && isActiveParticipant(target) && canSee(target)) {
+            Vec3d offset = target.getPos().subtract(getPos());
+            while (++comboIndex < comboAttacks.length) {
+                Attack next = comboAttacks[comboIndex];
+                boolean canReach = next == Attack.WIDE_SWEEP
+                        ? insideWideSweep(facingTarget(target), offset)
+                        : offset.lengthSquared() <= (next == Attack.SLASH
+                            ? SLASH_RANGE * SLASH_RANGE : THRUST_RANGE * THRUST_RANGE);
+                if (canReach) {
+                    startComboStrike(world, target);
+                    return;
+                }
+            }
         }
+        finishAttack(now, cooldown);
     }
 
     private static Attack rollAttack(List<Attack> available, Attack lastAttack, Random random) {
@@ -439,7 +586,16 @@ public final class MahoragaBossEntity extends HostileEntity {
     private boolean isEligible(ServerPlayerEntity player) {
         return player.isAlive() && !player.isSpectator() && !player.isCreative()
                 && player.getWorld() == getWorld()
-                && (altar == null || altar.isWithinDistance(player.getPos(), ARENA_RADIUS));
+                && withinArena(player.getPos(), ARENA_RADIUS);
+    }
+
+    private boolean withinArena(Vec3d pos, double radius) {
+        if (altar == null) {
+            return true;
+        }
+        double x = pos.x - (altar.getX() + 0.5);
+        double z = pos.z - (altar.getZ() + 0.5);
+        return x * x + z * z <= radius * radius;
     }
 
     boolean isActiveParticipant(ServerPlayerEntity player) {
@@ -815,8 +971,36 @@ public final class MahoragaBossEntity extends HostileEntity {
     @Override
     public void onDeath(DamageSource source) {
         setNoGravity(false);
+        pursuitLeap = false;
         getDataTracker().set(WIDE_SWEEP_POSE, 0);
         super.onDeath(source);
+        if (getWorld() instanceof ServerWorld world) {
+            world.playSound(null, getX(), getY(), getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_BREAK,
+                    SoundCategory.HOSTILE, 1.8f, 0.55f);
+        }
+    }
+
+    @Override
+    protected void dropLoot(DamageSource source, boolean causedByPlayer) {
+        super.dropLoot(source, causedByPlayer);
+        pendingCrossbar = causedByPlayer;
+    }
+
+    @Override
+    protected void updatePostDeath() {
+        if (getWorld() instanceof ServerWorld world) {
+            if (deathTime % 4 == 0 && deathTime < TROPHY_DROP_TICK) {
+                world.spawnParticles(ParticleTypes.SOUL_FIRE_FLAME, getX(), getY() + 1.0, getZ(),
+                        20, 0.6, 0.65, 0.6, 0.06);
+            }
+            if (deathTime >= TROPHY_DROP_TICK && pendingCrossbar) {
+                pendingCrossbar = false;
+                if (world.getGameRules().getBoolean(GameRules.DO_MOB_LOOT)) {
+                    dropStack(new ItemStack(MahoragaRitual.BROKEN_CROSSBAR));
+                }
+            }
+        }
+        super.updatePostDeath();
     }
 
     @Override
@@ -853,6 +1037,7 @@ public final class MahoragaBossEntity extends HostileEntity {
         nbt.putLong("LastEngagement", lastEngagement);
         nbt.putInt("Phase", phase);
         nbt.putInt("ProjectileAdaptation", projectileAdaptation);
+        nbt.putBoolean("PendingCrossbar", pendingCrossbar);
         NbtList saved = new NbtList();
         participants.forEach((uuid, until) -> {
             NbtCompound entry = new NbtCompound();
@@ -873,6 +1058,7 @@ public final class MahoragaBossEntity extends HostileEntity {
                 : nbt.getBoolean("PhaseTwo") ? 2 : 1;
         projectileAdaptation = phase == 3 ? MathHelper.clamp(nbt.getInt("ProjectileAdaptation"),
                 0, MAX_PROJECTILE_ADAPTATION) : 0;
+        pendingCrossbar = nbt.getBoolean("PendingCrossbar");
         setNoGravity(false);
         refreshPhaseBar();
         participants.clear();

@@ -9,7 +9,7 @@
   "key": {
     "G": { "item": "minecraft:gold_nugget" },
     "I": { "item": "minecraft:gold_ingot" },
-    "S": { "item": "minecraft:nether_star" }
+    "S": { "item": "mahoragas_wheels:broken_dharma_crossbar" }
   },
   "result": { "item": "mahoragas_wheels:dharma_wheel_crossbar_blank", "count": 1 }
 }

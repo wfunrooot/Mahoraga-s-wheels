@@ -8,6 +8,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnGroup;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
@@ -20,6 +21,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.Rarity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
@@ -27,6 +29,10 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.World;
 
 public final class MahoragaRitual implements ModInitializer {
+    public static final Item BROKEN_CROSSBAR = Registry.register(
+            Registries.ITEM, new Identifier(MahoragasWheels.MOD_ID, "broken_dharma_crossbar"),
+            new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
+
     public static final EntityType<MahoragaBossEntity> BOSS = Registry.register(
             Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_boss"),
             EntityType.Builder.<MahoragaBossEntity>create(MahoragaBossEntity::new, SpawnGroup.MONSTER)
