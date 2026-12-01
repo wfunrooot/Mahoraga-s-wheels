@@ -43,6 +43,10 @@ public final class MahoragaBossEntity extends HostileEntity {
     private static final double THRUST_RANGE = 5.2;
     private static final double THROW_RANGE = 20.0;
     private static final double SLAM_RADIUS = 32.0;
+    private static final int BLOCK_THROW_WINDUP_TICKS = 13;
+    private static final int SLAM_WINDUP_TICKS = 16;
+    private static final int SLAM_CHARGE_TICKS = 16;
+    private static final double SLAM_DIVE_SPEED = 1.85;
     private static final double RUSH_RANGE = 12.0;
     private static final double RUSH_HIT_RANGE = 2.6;
     private static final double RUSH_SPEED = 1.10;
@@ -220,14 +224,14 @@ public final class MahoragaBossEntity extends HostileEntity {
     private boolean beginPhaseTwoAttack(ServerWorld world, ServerPlayerEntity target, double distance, long now) {
         if (now >= nextSlamTick && distance <= 18.0 * 18.0 && isOnGround()
                 && world.isSpaceEmpty(this, getBoundingBox().stretch(0.0, 3.0, 0.0))) {
-            startAttack(world, target, Attack.SLAM_WINDUP, 18);
+            startAttack(world, target, Attack.SLAM_WINDUP, SLAM_WINDUP_TICKS);
             nextSlamTick = now + 20 * 16;
             world.playSound(null, getX(), getY(), getZ(), SoundEvents.BLOCK_BEACON_POWER_SELECT,
                     SoundCategory.HOSTILE, 3.0f, 0.65f);
             return true;
         }
         if (now >= nextThrowTick && distance >= 5.5 * 5.5 && distance <= THROW_RANGE * THROW_RANGE) {
-            startAttack(world, target, Attack.BLOCK_THROW, 17);
+            startAttack(world, target, Attack.BLOCK_THROW, BLOCK_THROW_WINDUP_TICKS);
             nextThrowTick = now + 20 * 6;
             return true;
         }
@@ -407,7 +411,7 @@ public final class MahoragaBossEntity extends HostileEntity {
                     return;
                 }
                 attack = Attack.SLAM_CHARGE;
-                attackTicks = 20;
+                attackTicks = SLAM_CHARGE_TICKS;
                 setNoGravity(true);
                 setVelocity(Vec3d.ZERO);
                 world.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_WARDEN_SONIC_CHARGE,
@@ -425,7 +429,7 @@ public final class MahoragaBossEntity extends HostileEntity {
                 attack = Attack.SLAM_DIVE;
                 attackTicks = 35;
                 setNoGravity(false);
-                setVelocity(0.0, -1.6, 0.0);
+                setVelocity(0.0, -SLAM_DIVE_SPEED, 0.0);
             }
             return;
         }

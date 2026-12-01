@@ -16,6 +16,8 @@ import net.minecraft.util.hit.HitResult;
 import net.minecraft.world.World;
 
 public final class MahoragaThrownBlock extends ThrownItemEntity {
+    private static final float IMPACT_DAMAGE = 17.0f;
+
     public MahoragaThrownBlock(EntityType<? extends MahoragaThrownBlock> type, World world) {
         super(type, world);
     }
@@ -40,7 +42,7 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     protected void onEntityHit(EntityHitResult hit) {
         super.onEntityHit(hit);
         if (getWorld() instanceof ServerWorld && canHit(hit.getEntity())) {
-            hit.getEntity().damage(getDamageSources().thrown(this, getOwner()), 13.0f);
+            hit.getEntity().damage(getDamageSources().thrown(this, getOwner()), IMPACT_DAMAGE);
         }
     }
 
