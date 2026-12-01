@@ -31,7 +31,17 @@ public abstract class PlayerEntityMixin {
         return amount;
     }
 
-    // 3) После применения считаем, сколько здоровья реально потеряно
+    // applyDamage stores its amount three times: after armor, effects, and absorption.
+    @ModifyVariable(method = "applyDamage", at = @At(value = "STORE", ordinal = 2), argsOnly = true, ordinal = 0,
+            require = 1)
+    private float mahoraga$limitRetaliation(float healthDamage, DamageSource source) {
+        if ((Object) this instanceof ServerPlayerEntity player) {
+            return WheelManager.limitRetaliation(player, source, healthDamage);
+        }
+        return healthDamage;
+    }
+
+    // После применения считаем, сколько здоровья реально потеряно
     @Inject(method = "applyDamage", at = @At("TAIL"))
     private void mahoraga$after(DamageSource source, float amount, CallbackInfo ci) {
         if (this.mahoraga$healthBefore < 0.0F) {

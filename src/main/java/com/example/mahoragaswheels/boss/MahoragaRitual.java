@@ -63,6 +63,7 @@ public final class MahoragaRitual implements ModInitializer {
             if (entity instanceof ServerPlayerEntity player) {
                 ServerWorld world = player.getServerWorld();
                 RitualBattles.get(world).onPlayerDeath(world, player, source);
+                CompanionShadows.get(world).forgetAttacker(player.getUuid());
             }
         });
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {

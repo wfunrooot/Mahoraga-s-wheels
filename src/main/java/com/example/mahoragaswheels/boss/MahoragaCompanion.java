@@ -51,6 +51,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
     private static final double THROW_RANGE = 16.0;
     private static final double DEFENSE_RANGE = 14.0;
     private static final float PLAYER_THREAT_DAMAGE = 10.0f;
+    private static final float RETALIATION_PRECISION = 0.0001f;
     private static final int PLAYER_THREAT_TICKS = 20 * 10;
     private static final int MELEE_COOLDOWN_TICKS = 18;
     private static final int FOLLOW_SAMPLE_INTERVAL = 10;
@@ -62,9 +63,25 @@ public final class MahoragaCompanion extends PathAwareEntity {
             "mahoragas_wheels_companion_flight", Comparator.<UUID>naturalOrder(), 40);
     private static final TagKey<Block> ESCAPE_BREAKABLE = TagKey.of(
             RegistryKeys.BLOCK, new Identifier(MahoragasWheels.MOD_ID, "companion_escape_breakable"));
-    private record PlayerThreat(float damage, long expires) {}
+    private record PlayerThreat(float remaining, long expires, boolean retaliating) {
+        static PlayerThreat addDamage(PlayerThreat previous, float lost, long now) {
+            float total = lost + (previous != null && !previous.isExpired(now) ? previous.remaining : 0.0f);
+            return new PlayerThreat(total, now + PLAYER_THREAT_TICKS,
+                    total > PLAYER_THREAT_DAMAGE || (previous != null && previous.retaliating));
+        }
+
+        boolean isExpired(long now) {
+            return !retaliating && expires <= now;
+        }
+
+        PlayerThreat subtractDamage(float lost) {
+            float remainder = remaining - lost;
+            return remainder > RETALIATION_PRECISION ? new PlayerThreat(remainder, expires, true) : null;
+        }
+    }
 
     private final Map<UUID, PlayerThreat> playerThreats = new HashMap<>();
+    private final CompanionProjectileGuard projectileGuard = new CompanionProjectileGuard();
     private UUID owner;
     private ChunkPos flightTicket;
     private Vec3d previousPosition;
@@ -128,6 +145,9 @@ public final class MahoragaCompanion extends PathAwareEntity {
                 return;
             }
         }
+        if (!trapped && ownerDistance <= NEAR_OWNER && projectileGuard.guard(this, world, player)) {
+            return;
+        }
         if (!defendOwner(world, player, ownerDistance)) {
             Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
             flyTowards(world, player, toOwner, flightStep(toOwner));
@@ -176,9 +196,24 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return;
         }
         long now = getWorld().getTime();
-        PlayerThreat previous = playerThreats.get(attacker.getUuid());
-        float total = previous != null && previous.expires() > now ? previous.damage() + lost : lost;
-        playerThreats.put(attacker.getUuid(), new PlayerThreat(total, now + PLAYER_THREAT_TICKS));
+        playerThreats.compute(attacker.getUuid(), (uuid, previous) -> PlayerThreat.addDamage(previous, lost, now));
+    }
+
+    public float limitRetaliation(ServerPlayerEntity target, float healthDamage) {
+        PlayerThreat threat = playerThreats.get(target.getUuid());
+        return isAlive() && threat != null && threat.retaliating ? Math.min(healthDamage, threat.remaining) : 0.0f;
+    }
+
+    public void recordRetaliation(ServerPlayerEntity target, float lost) {
+        playerThreats.computeIfPresent(target.getUuid(),
+                (uuid, threat) -> threat.retaliating ? threat.subtractDamage(lost) : threat);
+        if (!playerThreats.containsKey(target.getUuid()) && getTarget() == target) {
+            setTarget(null);
+        }
+    }
+
+    void forgetPlayer(UUID uuid) {
+        playerThreats.remove(uuid);
     }
 
     private boolean defendOwner(ServerWorld world, ServerPlayerEntity player, double ownerDistance) {
@@ -188,7 +223,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return false;
         }
         if (age % TRAP_SAMPLE_INTERVAL == 0) {
-            playerThreats.values().removeIf(threat -> threat.expires() <= world.getTime());
+            playerThreats.values().removeIf(threat -> threat.isExpired(world.getTime()));
             if (!canDefendAgainst(world, player, enemy)) {
                 enemy = findThreat(world, player);
             }
@@ -221,21 +256,17 @@ public final class MahoragaCompanion extends PathAwareEntity {
         }
         if (enemy instanceof ServerPlayerEntity attacker) {
             PlayerThreat threat = playerThreats.get(attacker.getUuid());
-            return threat != null && isPlayerThreat(threat.damage(), threat.expires(), world.getTime())
-                    && canThrowAt(player, attacker);
+            return threat != null && threat.retaliating && canThrowAt(player, attacker);
         }
-        return enemy instanceof MobEntity mob && mob.getTarget() == player;
-    }
-
-    private static boolean isPlayerThreat(float damage, long expires, long now) {
-        return expires > now && damage > PLAYER_THREAT_DAMAGE;
+        return enemy instanceof MobEntity mob && (mob.getTarget() == player || getTarget() == mob);
     }
 
     private LivingEntity findThreat(ServerWorld world, ServerPlayerEntity player) {
         LivingEntity nearest = null;
         double closest = Double.POSITIVE_INFINITY;
         for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, player.getBoundingBox().expand(DEFENSE_RANGE),
-                candidate -> candidate != this && canDefendAgainst(world, player, candidate)
+                candidate -> candidate != this && candidate.getTarget() == player
+                        && canDefendAgainst(world, player, candidate)
                         && (candidate.squaredDistanceTo(player) <= 16.0
                             || candidate.getVelocity().dotProduct(player.getPos().subtract(candidate.getPos())) > 0.01))) {
             double distance = squaredDistanceTo(mob);
@@ -412,7 +443,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return playerOwner != null && canThrowAt(playerOwner, player);
     }
 
-    private static boolean canThrowAt(ServerPlayerEntity playerOwner, ServerPlayerEntity player) {
+    static boolean canThrowAt(ServerPlayerEntity playerOwner, ServerPlayerEntity player) {
         return player != playerOwner && player.isAlive() && !player.isSpectator() && !player.isCreative()
                 && playerOwner.shouldDamagePlayer(player);
     }

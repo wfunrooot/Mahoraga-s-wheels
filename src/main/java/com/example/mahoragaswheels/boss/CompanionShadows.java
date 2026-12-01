@@ -42,6 +42,7 @@ public final class CompanionShadows extends PersistentState {
             if (companion != null) {
                 companion.goToShadow();
             }
+            state.forgetAttacker(uuid);
             state.nextToggle.remove(uuid);
         });
     }
@@ -60,6 +61,10 @@ public final class CompanionShadows extends PersistentState {
         if (companion != null) {
             companion.recordPlayerThreat(owner, attacker, lost);
         }
+    }
+
+    void forgetAttacker(UUID uuid) {
+        active.values().forEach(companion -> companion.forgetPlayer(uuid));
     }
 
     static boolean hasRequiredStages(ToIntFunction<String> stageOf) {

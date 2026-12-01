@@ -1,12 +1,14 @@
 package com.example.mahoragaswheels;
 
 import com.example.mahoragaswheels.boss.CompanionShadows;
+import com.example.mahoragaswheels.boss.MahoragaCompanion;
 import dev.emi.trinkets.api.SlotReference;
 import dev.emi.trinkets.api.TrinketComponent;
 import dev.emi.trinkets.api.TrinketsApi;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -51,12 +53,21 @@ public final class WheelManager {
         return amount * (1.0f - MahoragasWheels.CONFIG.resistance(active));
     }
 
+    public static float limitRetaliation(ServerPlayerEntity player, DamageSource source, float healthDamage) {
+        if (source.isOf(DamageTypes.MOB_ATTACK) && source.getAttacker() instanceof MahoragaCompanion companion) {
+            return companion.limitRetaliation(player, healthDamage);
+        }
+        return healthDamage;
+    }
+
     /** Засчитывает реально потерянное здоровье (после сопротивления колеса). */
     public static void recordDamage(ServerPlayerEntity player, DamageSource source, float lost) {
         if (lost <= 0.0f) {
             return;
         }
-        if (source.getAttacker() instanceof ServerPlayerEntity attacker) {
+        if (source.isOf(DamageTypes.MOB_ATTACK) && source.getAttacker() instanceof MahoragaCompanion companion) {
+            companion.recordRetaliation(player, lost);
+        } else if (!source.isOf(DamageTypes.THORNS) && source.getAttacker() instanceof ServerPlayerEntity attacker) {
             CompanionShadows.recordOwnerDamage(player, attacker, lost);
         }
         ItemStack wheel = findWheel(player);
