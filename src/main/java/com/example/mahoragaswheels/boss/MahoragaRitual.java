@@ -32,6 +32,11 @@ public final class MahoragaRitual implements ModInitializer {
             EntityType.Builder.<MahoragaBossEntity>create(MahoragaBossEntity::new, SpawnGroup.MONSTER)
                     .setDimensions(1.3f, 3.5f).maxTrackingRange(10)
                     .build(MahoragasWheels.MOD_ID + ":mahoraga_boss"));
+    public static final EntityType<MahoragaThrownBlock> THROWN_BLOCK = Registry.register(
+            Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_thrown_block"),
+            EntityType.Builder.<MahoragaThrownBlock>create(MahoragaThrownBlock::new, SpawnGroup.MISC)
+                    .setDimensions(0.65f, 0.65f).maxTrackingRange(8).trackingTickInterval(1).disableSaving()
+                    .build(MahoragasWheels.MOD_ID + ":mahoraga_thrown_block"));
 
     @Override
     public void onInitialize() {

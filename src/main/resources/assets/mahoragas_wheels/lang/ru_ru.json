@@ -26,6 +26,7 @@
   "screen.mahoragas_wheels.increase": "Повысить активный этап",
   "screen.mahoragas_wheels.close": "Закрыть",
   "entity.mahoragas_wheels.mahoraga_boss": "Махорага",
+  "entity.mahoragas_wheels.mahoraga_thrown_block": "Брошенный блок",
   "boss.mahoragas_wheels.phase": "%s • Фаза %s",
   "ritual.mahoragas_wheels.protected": "Здесь нельзя активировать алтарь.",
   "ritual.mahoragas_wheels.incomplete": "Алтарь не завершён: проверь основание 3×3 и четыре столба.",
