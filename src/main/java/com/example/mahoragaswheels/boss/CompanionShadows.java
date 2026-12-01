@@ -52,6 +52,16 @@ public final class CompanionShadows extends PersistentState {
         }
     }
 
+    public static void recordOwnerDamage(ServerPlayerEntity owner, ServerPlayerEntity attacker, float lost) {
+        if (owner == attacker || lost <= 0.0f) {
+            return;
+        }
+        MahoragaCompanion companion = get(owner.getServerWorld()).active.get(owner.getUuid());
+        if (companion != null) {
+            companion.recordPlayerThreat(owner, attacker, lost);
+        }
+    }
+
     static boolean hasRequiredStages(ToIntFunction<String> stageOf) {
         return DamageCategory.fixedCategories().stream()
                 .allMatch(category -> stageOf.applyAsInt(category.id) >= REQUIRED_STAGE);

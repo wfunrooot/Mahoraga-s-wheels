@@ -1,5 +1,6 @@
 package com.example.mahoragaswheels;
 
+import com.example.mahoragaswheels.boss.CompanionShadows;
 import dev.emi.trinkets.api.SlotReference;
 import dev.emi.trinkets.api.TrinketComponent;
 import dev.emi.trinkets.api.TrinketsApi;
@@ -54,6 +55,9 @@ public final class WheelManager {
     public static void recordDamage(ServerPlayerEntity player, DamageSource source, float lost) {
         if (lost <= 0.0f) {
             return;
+        }
+        if (source.getAttacker() instanceof ServerPlayerEntity attacker) {
+            CompanionShadows.recordOwnerDamage(player, attacker, lost);
         }
         ItemStack wheel = findWheel(player);
         if (wheel == null) {

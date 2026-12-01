@@ -1,18 +1,25 @@
 package com.example.mahoragaswheels.boss;
 
 import com.example.mahoragaswheels.MahoragasWheels;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.control.FlightMoveControl;
 import net.minecraft.entity.ai.pathing.BirdNavigation;
 import net.minecraft.entity.ai.pathing.EntityNavigation;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.PathAwareEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -24,36 +31,49 @@ import net.minecraft.server.world.ChunkTicketType;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.function.BooleanBiFunction;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.world.GameRules;
-import net.minecraft.world.RaycastContext;
 import net.minecraft.world.World;
 
 /** A temporary manifestation. Ownership and the victory gate live in CompanionShadows. */
 public final class MahoragaCompanion extends PathAwareEntity {
     private static final double NEAR_OWNER = 8.0;
     private static final double THROW_RANGE = 16.0;
+    private static final double DEFENSE_RANGE = 14.0;
+    private static final float PLAYER_THREAT_DAMAGE = 10.0f;
+    private static final int PLAYER_THREAT_TICKS = 20 * 10;
+    private static final int MELEE_COOLDOWN_TICKS = 18;
     private static final int FOLLOW_SAMPLE_INTERVAL = 10;
+    private static final int TRAP_SAMPLE_INTERVAL = 5;
+    private static final double[] ESCAPE_DISTANCES = {3.0, 3.5, 4.0, 4.5, 5.0};
+    private static final double COLLISION_EPSILON = 1.0e-5;
     private static final int TICKET_RADIUS = 2;
     private static final ChunkTicketType<UUID> FOLLOW_TICKET = ChunkTicketType.create(
             "mahoragas_wheels_companion_flight", Comparator.<UUID>naturalOrder(), 40);
     private static final TagKey<Block> ESCAPE_BREAKABLE = TagKey.of(
             RegistryKeys.BLOCK, new Identifier(MahoragasWheels.MOD_ID, "companion_escape_breakable"));
-    private static final double[] ESCAPE_RAY_HEIGHTS = {0.35, 1.15, 2.05, 2.55};
+    private record PlayerThreat(float damage, long expires) {}
 
+    private final Map<UUID, PlayerThreat> playerThreats = new HashMap<>();
     private UUID owner;
     private ChunkPos flightTicket;
     private Vec3d previousPosition;
-    private double previousOwnerDistance;
     private int lastNearOwner = -1000;
-    private int lastOwnerDeparture = -1000;
     private int stalledSamples;
-    private Vec3d escapeOrigin;
+    private boolean trapped;
+    private Vec3d escapeTarget;
+    private int escapeUntil;
+    private int nextMeleeAge;
 
     public MahoragaCompanion(EntityType<? extends MahoragaCompanion> type, World world) {
         super(type, world);
@@ -67,6 +87,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
                 .add(EntityAttributes.GENERIC_MAX_HEALTH, 80.0)
                 .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.34)
                 .add(EntityAttributes.GENERIC_FLYING_SPEED, 0.66)
+                .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 8.0)
                 .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 32.0);
     }
 
@@ -95,21 +116,29 @@ public final class MahoragaCompanion extends PathAwareEntity {
         double ownerDistance = distanceTo(player);
         if (ownerDistance <= NEAR_OWNER) {
             lastNearOwner = age;
+            trapped = false;
         }
         keepFlightChunkLoaded(world);
-        if (age % FOLLOW_SAMPLE_INTERVAL == 0) {
-            checkForTrap(world, player, ownerDistance);
+        if (continueEscape(world)) {
+            return;
         }
-        flyTowards(world, player);
+        if (age % TRAP_SAMPLE_INTERVAL == 0) {
+            checkForTrap(world, player, ownerDistance);
+            if (continueEscape(world)) {
+                return;
+            }
+        }
+        if (!defendOwner(world, player, ownerDistance)) {
+            Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
+            flyTowards(world, player, toOwner, flightStep(toOwner));
+        }
     }
 
     private ServerPlayerEntity findOwner(ServerWorld world) {
         return owner == null ? null : world.getServer().getPlayerManager().getPlayer(owner);
     }
 
-    private void flyTowards(ServerWorld world, ServerPlayerEntity player) {
-        Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
-        Vec3d flight = flightStep(toOwner);
+    private void flyTowards(ServerWorld world, LivingEntity target, Vec3d offset, Vec3d flight) {
         if (flight.lengthSquared() == 0.0) {
             getNavigation().stop();
             setVelocity(Vec3d.ZERO);
@@ -117,12 +146,12 @@ public final class MahoragaCompanion extends PathAwareEntity {
         }
         if (world.isSpaceEmpty(this, getBoundingBox().stretch(flight))) {
             getNavigation().stop();
-            getLookControl().lookAt(player, 55.0f, 35.0f);
+            getLookControl().lookAt(target, 55.0f, 35.0f);
             setVelocity(flight);
             return;
         }
         if (age % FOLLOW_SAMPLE_INTERVAL == 0) {
-            Vec3d waypoint = getPos().add(toOwner.normalize().multiply(Math.min(toOwner.length(), 14.0)));
+            Vec3d waypoint = getPos().add(offset.normalize().multiply(Math.min(offset.length(), 14.0)));
             getNavigation().startMovingTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
         }
         if (getNavigation().isIdle() && world.isSpaceEmpty(this, getBoundingBox().stretch(0.0, 0.65, 0.0))) {
@@ -131,11 +160,98 @@ public final class MahoragaCompanion extends PathAwareEntity {
     }
 
     private static Vec3d flightStep(Vec3d toOwner) {
-        double distance = toOwner.length();
-        if (distance <= 3.0) {
+        return flightStep(toOwner, 3.0, 2.05);
+    }
+
+    private static Vec3d flightStep(Vec3d offset, double stopDistance, double speedLimit) {
+        double distance = offset.length();
+        if (distance <= stopDistance) {
             return Vec3d.ZERO;
         }
-        return toOwner.multiply(Math.min((distance - 3.0) * 0.22, 2.05) / distance);
+        return offset.multiply(Math.min((distance - stopDistance) * 0.22, speedLimit) / distance);
+    }
+
+    void recordPlayerThreat(ServerPlayerEntity playerOwner, ServerPlayerEntity attacker, float lost) {
+        if (!isAlive() || attacker.getWorld() != getWorld() || !canThrowAt(playerOwner, attacker)) {
+            return;
+        }
+        long now = getWorld().getTime();
+        PlayerThreat previous = playerThreats.get(attacker.getUuid());
+        float total = previous != null && previous.expires() > now ? previous.damage() + lost : lost;
+        playerThreats.put(attacker.getUuid(), new PlayerThreat(total, now + PLAYER_THREAT_TICKS));
+    }
+
+    private boolean defendOwner(ServerWorld world, ServerPlayerEntity player, double ownerDistance) {
+        LivingEntity enemy = getTarget();
+        if (ownerDistance > DEFENSE_RANGE || trapped) {
+            setTarget(null);
+            return false;
+        }
+        if (age % TRAP_SAMPLE_INTERVAL == 0) {
+            playerThreats.values().removeIf(threat -> threat.expires() <= world.getTime());
+            if (!canDefendAgainst(world, player, enemy)) {
+                enemy = findThreat(world, player);
+            }
+        }
+        if (!canDefendAgainst(world, player, enemy)) {
+            setTarget(null);
+            return false;
+        }
+        setTarget(enemy);
+        getLookControl().lookAt(enemy, 55.0f, 45.0f);
+        if (getBoundingBox().expand(1.7, 0.35, 1.7).intersects(enemy.getBoundingBox()) && canSee(enemy)) {
+            getNavigation().stop();
+            setVelocity(Vec3d.ZERO);
+            if (age >= nextMeleeAge) {
+                nextMeleeAge = age + MELEE_COOLDOWN_TICKS;
+                swingHand(Hand.MAIN_HAND);
+                tryAttack(enemy);
+            }
+        } else {
+            Vec3d offset = enemy.getPos().subtract(getPos());
+            flyTowards(world, enemy, offset, flightStep(offset, 1.0, 0.9));
+        }
+        return true;
+    }
+
+    private boolean canDefendAgainst(ServerWorld world, ServerPlayerEntity player, LivingEntity enemy) {
+        if (enemy == null || !enemy.isAlive() || enemy.getWorld() != world
+                || player.squaredDistanceTo(enemy) > DEFENSE_RANGE * DEFENSE_RANGE || isTeammate(enemy)) {
+            return false;
+        }
+        if (enemy instanceof ServerPlayerEntity attacker) {
+            PlayerThreat threat = playerThreats.get(attacker.getUuid());
+            return threat != null && isPlayerThreat(threat.damage(), threat.expires(), world.getTime())
+                    && canThrowAt(player, attacker);
+        }
+        return enemy instanceof MobEntity mob && mob.getTarget() == player;
+    }
+
+    private static boolean isPlayerThreat(float damage, long expires, long now) {
+        return expires > now && damage > PLAYER_THREAT_DAMAGE;
+    }
+
+    private LivingEntity findThreat(ServerWorld world, ServerPlayerEntity player) {
+        LivingEntity nearest = null;
+        double closest = Double.POSITIVE_INFINITY;
+        for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, player.getBoundingBox().expand(DEFENSE_RANGE),
+                candidate -> candidate != this && canDefendAgainst(world, player, candidate)
+                        && (candidate.squaredDistanceTo(player) <= 16.0
+                            || candidate.getVelocity().dotProduct(player.getPos().subtract(candidate.getPos())) > 0.01))) {
+            double distance = squaredDistanceTo(mob);
+            if (distance < closest) {
+                nearest = mob;
+                closest = distance;
+            }
+        }
+        for (UUID uuid : playerThreats.keySet()) {
+            if (world.getPlayerByUuid(uuid) instanceof ServerPlayerEntity attacker
+                    && canDefendAgainst(world, player, attacker) && squaredDistanceTo(attacker) < closest) {
+                nearest = attacker;
+                closest = squaredDistanceTo(attacker);
+            }
+        }
+        return nearest;
     }
 
     private void keepFlightChunkLoaded(ServerWorld world) {
@@ -153,77 +269,139 @@ public final class MahoragaCompanion extends PathAwareEntity {
     private void checkForTrap(ServerWorld world, ServerPlayerEntity player, double ownerDistance) {
         Vec3d position = getPos();
         boolean stalled = previousPosition != null && position.squaredDistanceTo(previousPosition) < 0.12;
-        if (previousPosition != null && ownerDistance > previousOwnerDistance + 0.35) {
-            lastOwnerDeparture = age;
-        }
         previousPosition = position;
-        previousOwnerDistance = ownerDistance;
         stalledSamples = stalled ? stalledSamples + 1 : 0;
-        if (ownerDistance <= NEAR_OWNER || (escapeOrigin != null && position.squaredDistanceTo(escapeOrigin) >= 9.0)) {
-            escapeOrigin = null;
-        }
-        if (ownerDistance <= NEAR_OWNER || !world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
+        if (ownerDistance <= NEAR_OWNER || stalledSamples < 2) {
             return;
         }
-        if (escapeOrigin == null && (stalledSamples < 2 || age - lastNearOwner > 200
-                || age - lastOwnerDeparture > 50 || !isBoxedIn(world))) {
+        if (!trapped && age - lastNearOwner <= 200) {
+            trapped = isBoxedIn(world);
+        }
+        if (!trapped) {
             return;
         }
-        Vec3d awayFromPet = player.getPos().subtract(position);
-        Vec3d exit = new Vec3d(awayFromPet.x, 0.0, awayFromPet.z).normalize();
-        if (exit.lengthSquared() == 0.0) {
-            exit = Vec3d.of(getHorizontalFacing().getVector());
-        }
-        if (world.isSpaceEmpty(this, getBoundingBox().stretch(exit.multiply(1.55)))) {
-            escapeOrigin = null;
-            return;
-        }
-        if (breakExitBlock(world, player, exit)) {
-            if (escapeOrigin == null) {
-                escapeOrigin = position;
+
+        Vec3d towardsOwner = player.getPos().subtract(position).normalize();
+        List<Direction> directions = new ArrayList<>(List.of(Direction.values()));
+        directions.sort(Comparator.comparingDouble(side -> -Vec3d.of(side.getVector()).dotProduct(towardsOwner)));
+        // A clear exit wins even if it is on the other side of the enclosure.
+        for (Direction side : directions) {
+            Vec3d travel = Vec3d.of(side.getVector()).multiply(ESCAPE_DISTANCES[0]);
+            if (canStandAtEnd(world, travel)
+                    && !world.getBlockCollisions(this, sweptBox(getBoundingBox(), travel)).iterator().hasNext()) {
+                startEscape(travel);
+                return;
             }
-        } else {
-            escapeOrigin = null;
+        }
+        if (!world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
+            return;
+        }
+        for (Direction side : directions) {
+            Vec3d exit = Vec3d.of(side.getVector());
+            for (double distance : ESCAPE_DISTANCES) {
+                Vec3d travel = exit.multiply(distance);
+                if (canStandAtEnd(world, travel) && breakExitBlocks(world, player, travel)) {
+                    startEscape(travel);
+                    return;
+                }
+            }
         }
     }
 
     private boolean isBoxedIn(ServerWorld world) {
-        if (world.isSpaceEmpty(this, getBoundingBox().offset(0.0, 1.1, 0.0))) {
-            return false;
-        }
         int blockedSides = 0;
         for (Direction side : Direction.Type.HORIZONTAL) {
-            if (!world.isSpaceEmpty(this, getBoundingBox().offset(
-                    side.getOffsetX() * 1.15, 0.0, side.getOffsetZ() * 1.15))) {
+            if (blockedDirection(world, side)) {
                 blockedSides++;
             }
         }
-        return blockedSides >= 3;
+        return blockedSides == 4 || (blockedSides >= 3 && blockedDirection(world, Direction.UP));
     }
 
-    private boolean breakExitBlock(ServerWorld world, ServerPlayerEntity player, Vec3d exit) {
-        Vec3d side = new Vec3d(-exit.z, 0.0, exit.x).multiply(getWidth() * 0.38);
-        for (Vec3d offset : new Vec3d[]{Vec3d.ZERO, side, side.negate()}) {
-            for (double height : ESCAPE_RAY_HEIGHTS) {
-                Vec3d origin = getPos().add(offset).add(0.0, height, 0.0);
-                var hit = world.raycast(new RaycastContext(origin, origin.add(exit.multiply(1.85)),
-                        RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, this));
-                if (hit.getType() != HitResult.Type.BLOCK) {
-                    continue;
-                }
-                BlockPos pos = hit.getBlockPos();
-                BlockState state = world.getBlockState(pos);
-                if (!state.isIn(ESCAPE_BREAKABLE) || state.hasBlockEntity() || state.getHardness(world, pos) < 0.0f
-                        || state.getBlock().asItem() == Items.AIR || !world.canPlayerModifyAt(player, pos)) {
-                    continue;
-                }
-                if (world.breakBlock(pos, false, this)) {
-                    releaseBlock(world, player, new ItemStack(state.getBlock()), exit);
-                    return true;
-                }
+    private boolean blockedDirection(ServerWorld world, Direction side) {
+        Box sample = sweptBox(getBoundingBox(), Vec3d.of(side.getVector()).multiply(2.5));
+        return world.getBlockCollisions(this, sample).iterator().hasNext();
+    }
+
+    private static Box sweptBox(Box body, Vec3d travel) {
+        return body.contract(COLLISION_EPSILON).stretch(travel);
+    }
+
+    private boolean canStandAtEnd(ServerWorld world, Vec3d travel) {
+        Box end = getBoundingBox().offset(travel);
+        return end.minY >= world.getBottomY() && end.maxY < world.getTopY()
+                && world.getWorldBorder().contains(end)
+                && !world.getBlockCollisions(this, end.contract(COLLISION_EPSILON)).iterator().hasNext();
+    }
+
+    private void startEscape(Vec3d travel) {
+        escapeTarget = getPos().add(travel);
+        escapeUntil = age + 15;
+    }
+
+    private boolean continueEscape(ServerWorld world) {
+        if (escapeTarget == null) {
+            return false;
+        }
+        Vec3d offset = escapeTarget.subtract(getPos());
+        double remaining = offset.length();
+        if (remaining <= 0.20 || age >= escapeUntil) {
+            escapeTarget = null;
+            if (remaining <= 0.20) {
+                trapped = false;
+                stalledSamples = 0;
+            }
+            return false;
+        }
+        Vec3d step = offset.multiply(Math.min(remaining, 0.95) / remaining);
+        if (world.getBlockCollisions(this, sweptBox(getBoundingBox(), step)).iterator().hasNext()) {
+            escapeTarget = null;
+            return false;
+        }
+        getNavigation().stop();
+        setVelocity(step);
+        return true;
+    }
+
+    private boolean breakExitBlocks(ServerWorld world, ServerPlayerEntity player, Vec3d travel) {
+        Box corridor = sweptBox(getBoundingBox(), travel);
+        VoxelShape corridorShape = VoxelShapes.cuboid(corridor);
+        ShapeContext context = ShapeContext.of(this);
+        List<BlockPos> obstructions = new ArrayList<>();
+        // Include neighboring cells whose collision shapes can extend beyond their block.
+        for (BlockPos pos : BlockPos.iterate(
+                new BlockPos(MathHelper.floor(corridor.minX) - 1, MathHelper.floor(corridor.minY) - 1,
+                        MathHelper.floor(corridor.minZ) - 1),
+                new BlockPos(MathHelper.floor(corridor.maxX) + 1, MathHelper.floor(corridor.maxY) + 1,
+                        MathHelper.floor(corridor.maxZ) + 1))) {
+            BlockState state = world.getBlockState(pos);
+            VoxelShape shape = state.getCollisionShape(world, pos, context);
+            if (shape.isEmpty() || !VoxelShapes.matchesAnywhere(corridorShape,
+                    shape.offset(pos.getX(), pos.getY(), pos.getZ()), BooleanBiFunction.AND)) {
+                continue;
+            }
+            if (!canBreakExitBlock(world, player, pos, state)) {
+                return false;
+            }
+            obstructions.add(pos.toImmutable());
+        }
+        obstructions.sort(Comparator.comparingInt(BlockPos::getY).reversed());
+        List<ItemStack> removed = new ArrayList<>();
+        for (BlockPos pos : obstructions) {
+            BlockState state = world.getBlockState(pos);
+            if (canBreakExitBlock(world, player, pos, state) && world.breakBlock(pos, false, this)) {
+                removed.add(new ItemStack(state.getBlock()));
             }
         }
-        return false;
+        if (!removed.isEmpty()) {
+            releaseBlocks(world, player, removed, travel.normalize());
+        }
+        return !world.getBlockCollisions(this, corridor).iterator().hasNext();
+    }
+
+    private boolean canBreakExitBlock(ServerWorld world, ServerPlayerEntity player, BlockPos pos, BlockState state) {
+        return state.isIn(ESCAPE_BREAKABLE) && !state.hasBlockEntity() && state.getHardness(world, pos) >= 0.0f
+                && state.getBlock().asItem() != Items.AIR && world.canPlayerModifyAt(player, pos);
     }
 
     boolean canThrowAt(ServerPlayerEntity player) {
@@ -239,7 +417,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
                 && playerOwner.shouldDamagePlayer(player);
     }
 
-    private void releaseBlock(ServerWorld world, ServerPlayerEntity playerOwner, ItemStack block, Vec3d exit) {
+    private void releaseBlocks(ServerWorld world, ServerPlayerEntity playerOwner, List<ItemStack> blocks, Vec3d exit) {
         ServerPlayerEntity target = null;
         double closest = THROW_RANGE * THROW_RANGE;
         for (ServerPlayerEntity player : world.getPlayers()) {
@@ -250,7 +428,11 @@ public final class MahoragaCompanion extends PathAwareEntity {
             }
         }
         Vec3d origin = new Vec3d(getX(), getBodyY(0.52), getZ());
-        if (target != null) {
+        for (ItemStack block : blocks) {
+            if (target == null) {
+                dropBlock(world, origin, block, exit);
+                continue;
+            }
             MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world);
             if (projectile != null) {
                 double dx = target.getX() - origin.x;
@@ -259,12 +441,16 @@ public final class MahoragaCompanion extends PathAwareEntity {
                 projectile.setOwner(this);
                 projectile.setItem(block);
                 projectile.setPosition(origin);
-                projectile.setVelocity(dx, dy, dz, 1.55f, 0.0f);
+                projectile.setVelocity(dx, dy, dz, 1.55f, 1.0f);
                 if (world.spawnEntity(projectile)) {
-                    return;
+                    continue;
                 }
             }
+            dropBlock(world, origin, block, exit);
         }
+    }
+
+    private void dropBlock(ServerWorld world, Vec3d origin, ItemStack block, Vec3d exit) {
         ItemEntity dropped = new ItemEntity(world, origin.x, origin.y, origin.z, block,
                 exit.x * 0.20, 0.16, exit.z * 0.20);
         dropped.setToDefaultPickupDelay();
