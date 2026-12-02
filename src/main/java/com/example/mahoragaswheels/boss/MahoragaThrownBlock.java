@@ -18,6 +18,7 @@ import net.minecraft.world.World;
 
 public final class MahoragaThrownBlock extends ThrownItemEntity {
     private static final float IMPACT_DAMAGE = 17.0f;
+    static final float FLIGHT_GRAVITY = 0.045f;
     private float damage = IMPACT_DAMAGE;
     private Vec3d commandOrigin;
     private double commandRangeSquared;
@@ -33,7 +34,7 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
 
     @Override
     protected float getGravity() {
-        return 0.045f;
+        return FLIGHT_GRAVITY;
     }
 
     void setCommandThrow(Vec3d origin, double range, float damage) {

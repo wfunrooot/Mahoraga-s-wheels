@@ -270,17 +270,12 @@ public final class MahoragaCompanion extends PathAwareEntity {
             getLookControl().lookAt(player, 55.0f, 45.0f);
             return;
         }
-        if (!alert && (waitingAtEntrance || ownerDistance <= 12.0)
-                && behavior.explore(this, world, player, waitingAtEntrance)) {
+        if (!alert) {
+            behavior.explore(this, world, player, waitingAtEntrance);
             return;
         }
         behavior.interrupt(this, world);
-        if (waitingAtEntrance) {
-            getNavigation().stop();
-            setVelocity(Vec3d.ZERO);
-            return;
-        }
-        flyTowards(world, player, toOwner, alert ? flightStep(toOwner) : flightStep(toOwner, 5.0, 1.75));
+        flyTowards(world, player, toOwner, flightStep(toOwner));
     }
 
     private ServerPlayerEntity findOwner(ServerWorld world) {
@@ -698,6 +693,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
         if (owner != null && getWorld() instanceof ServerWorld world) {
             blockThrow.cancelIfActive(findOwner(world));
             behavior.interrupt(this, world);
+            behavior.dropCarriedItems(this, world);
             if (flightTicket != null) {
                 world.getChunkManager().removeTicket(FOLLOW_TICKET, flightTicket, TICKET_RADIUS, getUuid());
                 flightTicket = null;

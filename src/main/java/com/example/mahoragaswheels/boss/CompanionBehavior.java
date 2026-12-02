@@ -1,6 +1,8 @@
 package com.example.mahoragaswheels.boss;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -8,13 +10,20 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.ChestBlock;
 import net.minecraft.block.entity.ChestBlockEntity;
+import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.inventory.SimpleInventory;
+import net.minecraft.item.ItemStack;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
 import net.minecraft.world.gen.structure.Structure;
@@ -24,7 +33,13 @@ final class CompanionBehavior {
     private static final int OWNER_PATH_NODES = 1900;
     private static final double ENTRANCE_ROAM_RADIUS = 4.0;
     private static final double CALM_ROAM_RADIUS = 10.0;
+    private static final int MIN_ACTIVITY_TICKS = 15 * 20;
+    private static final int MAX_ACTIVITY_TICKS = 20 * 20;
+    private enum Activity {
+        WALK, INSPECT, LOOK
+    }
 
+    private final SimpleInventory carriedItems = new SimpleInventory(4);
     private BlockPos entrance;
     private int nextOwnerPathCheck;
     private MobEntity watchedMob;
@@ -36,6 +51,17 @@ final class CompanionBehavior {
     private int inspectUntil;
     private int turnsLeft;
     private Direction viewpoint;
+    private Activity activity = Activity.LOOK;
+    private int activityUntil;
+    private int nextGlance;
+    private float glanceYaw;
+    private float glancePitch;
+    private int nextFollow;
+    private boolean followingOwner;
+    private int nextItemCheck;
+    private ItemEntity offeredItem;
+    private ItemStack heldItem = ItemStack.EMPTY;
+    private int assessAt;
 
     boolean waitAtEntrance(MahoragaCompanion companion, ServerWorld world, ServerPlayerEntity owner, Vec3d offset) {
         double distance = offset.length();
@@ -152,17 +178,46 @@ final class CompanionBehavior {
         return true;
     }
 
-    boolean explore(MahoragaCompanion companion, ServerWorld world, ServerPlayerEntity owner, boolean waiting) {
+    void explore(MahoragaCompanion companion, ServerWorld world, ServerPlayerEntity owner, boolean waiting) {
+        companion.useWalking(true);
+        if (!companion.isOnGround() && !companion.isTouchingWater()) {
+            return;
+        }
         BlockPos anchor = waiting ? entrance : owner.getBlockPos();
         double radius = waiting ? ENTRANCE_ROAM_RADIUS : CALM_ROAM_RADIUS;
-        if (!companion.isOnGround()) {
-            if (walkSpot(companion, world, companion.getBlockPos(), 4) == null) {
-                return false;
+        if (!waiting && companion.squaredDistanceTo(owner) > 144.0) {
+            interrupt(companion, world);
+            followingOwner = true;
+            if (companion.age >= nextFollow) {
+                nextFollow = companion.age + 16;
+                companion.getNavigation().startMovingTo(owner, 1.12);
             }
-            companion.useWalking(true);
-            return true;
+            if (companion.getNavigation().isIdle()) {
+                lookAround(companion);
+            }
+            return;
         }
-        companion.useWalking(true);
+        if (followingOwner) {
+            companion.getNavigation().stop();
+            followingOwner = false;
+        }
+        if (companion.age >= activityUntil) {
+            interrupt(companion, world);
+            activity = switch (activity) {
+                case WALK -> Activity.INSPECT;
+                case INSPECT -> Activity.LOOK;
+                case LOOK -> Activity.WALK;
+            };
+            activityUntil = companion.age + MIN_ACTIVITY_TICKS
+                    + companion.getRandom().nextInt(MAX_ACTIVITY_TICKS - MIN_ACTIVITY_TICKS + 1);
+            nextInspection = companion.age;
+        }
+        if (checkOfferedItems(companion, world, owner, anchor, radius)) {
+            return;
+        }
+        if (companion.age % 40 == 0) {
+            eatIfHurt(companion);
+        }
         if ((watchedMob != null && (!watchedMob.isAlive() || watchedMob.getWorld() != world
                 || watchedMob.squaredDistanceTo(Vec3d.ofCenter(anchor)) > radius * radius))
                 || (destination != null && !withinRange(destination, anchor, radius))) {
@@ -181,6 +236,9 @@ final class CompanionBehavior {
                     inspectUntil = companion.age + 20 + companion.getRandom().nextInt(24);
                     maybeOpenChest(companion, world);
                 }
+                if (watchedBlock == null && watchedMob == null) {
+                    lookAround(companion);
+                }
                 if (companion.age >= inspectUntil) {
                     if (watchedMob != null && turnsLeft > 0 && walkAroundMob(companion, world, anchor, radius)) {
                         turnsLeft--;
@@ -193,23 +251,152 @@ final class CompanionBehavior {
                 interrupt(companion, world);
                 nextInspection = companion.age + 12;
             }
-            return true;
+            return;
+        }
+        if (companion.getNavigation().isIdle()) {
+            lookAround(companion);
+        }
+        if (activity == Activity.LOOK) {
+            return;
         }
         if (companion.age < nextInspection) {
-            return true;
+            return;
         }
         nextInspection = companion.age + 30;
-        if (companion.getRandom().nextInt(3) == 0 && noticeMob(companion, world, anchor, radius)) {
+        if (activity == Activity.INSPECT
+                && ((companion.getRandom().nextBoolean() && noticeMob(companion, world, anchor, radius))
+                    || noticeBlock(companion, world, anchor, radius)
+                    || noticeMob(companion, world, anchor, radius))) {
+            return;
+        }
+        for (int i = 0; i < 8; i++) {
+            BlockPos requested = randomPosition(companion, anchor, (int) radius);
+            if (companion.squaredDistanceTo(Vec3d.ofBottomCenter(requested)) > 4.0
+                    && walkTo(companion, world, requested, anchor, radius)) {
+                break;
+            }
+        }
+    }
+
+    private void lookAround(MahoragaCompanion companion) {
+        if (companion.age >= nextGlance) {
+            int side = companion.getRandom().nextBoolean() ? 1 : -1;
+            glanceYaw = companion.getYaw() + side * (35 + companion.getRandom().nextInt(101));
+            glancePitch = companion.getRandom().nextInt(36) - 18;
+            nextGlance = companion.age + 32 + companion.getRandom().nextInt(21);
+        }
+        float delta = MathHelper.wrapDegrees(glanceYaw - companion.getYaw());
+        companion.setYaw(companion.getYaw() + MathHelper.clamp(delta, -6.0f, 6.0f));
+        companion.setBodyYaw(companion.getYaw());
+        Vec3d look = companion.getEyePos().add(Vec3d.fromPolar(glancePitch, glanceYaw).multiply(5.0));
+        companion.getLookControl().lookAt(look.x, look.y, look.z, 45.0f, 35.0f);
+    }
+
+    private boolean checkOfferedItems(MahoragaCompanion companion, ServerWorld world, ServerPlayerEntity owner,
+                                     BlockPos anchor, double radius) {
+        if (!heldItem.isEmpty()) {
+            if (companion.age < assessAt) {
+                companion.getLookControl().lookAt(companion.getX(), companion.getBodyY(0.35), companion.getZ(),
+                        35.0f, 35.0f);
+            } else {
+                ItemStack remainder = isUsefulFood(heldItem) ? carriedItems.addStack(heldItem) : heldItem;
+                dropItem(companion, world, remainder);
+                heldItem = ItemStack.EMPTY;
+                eatIfHurt(companion);
+            }
             return true;
         }
-        if (!noticeBlock(companion, world, anchor, radius)) {
-            for (int i = 0; i < 4; i++) {
-                if (walkTo(companion, world, randomPosition(companion, anchor, (int) radius), anchor, radius)) {
-                    break;
+        if (offeredItem != null) {
+            if (isOffered(offeredItem, owner, anchor, radius)) {
+                var pos = offeredItem.getPos();
+                companion.getLookControl().lookAt(pos.x, pos.y, pos.z, 45.0f, 35.0f);
+                if (companion.squaredDistanceTo(offeredItem) <= 2.25
+                        && world.raycast(new RaycastContext(companion.getEyePos(), pos, RaycastContext.ShapeType.COLLIDER,
+                            RaycastContext.FluidHandling.NONE, companion)).getType() == HitResult.Type.MISS) {
+                    heldItem = offeredItem.getStack().copy();
+                    companion.sendPickup(offeredItem, heldItem.getCount());
+                    offeredItem.discard();
+                    offeredItem = null;
+                    assessAt = companion.age + 14;
+                    companion.getNavigation().stop();
+                    return true;
+                }
+                if (!companion.getNavigation().isIdle()) {
+                    return true;
+                }
+            }
+            offeredItem = null;
+            companion.getNavigation().stop();
+        }
+        if (companion.age < nextItemCheck) {
+            return false;
+        }
+        nextItemCheck = companion.age + 20;
+        var offers = new ArrayList<>(world.getEntitiesByClass(ItemEntity.class, companion.getBoundingBox().expand(6),
+                item -> isOffered(item, owner, anchor, radius)));
+        offers.sort(Comparator.comparingDouble(companion::squaredDistanceTo));
+        for (ItemEntity offer : offers) {
+            boolean close = companion.squaredDistanceTo(offer) <= 2.25;
+            if (close || walkTo(companion, world, offer.getBlockPos(), anchor, radius)) {
+                if (close) {
+                    interrupt(companion, world);
+                } else {
+                    closeChest(world);
+                    destination = null;
+                    watchedMob = null;
+                    watchedBlock = null;
+                }
+                offeredItem = offer;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOffered(ItemEntity item, ServerPlayerEntity owner, BlockPos anchor, double radius) {
+        return item.isAlive() && !item.cannotPickup() && item.getOwner() == owner
+                && withinRange(item.getBlockPos(), anchor, radius);
+    }
+
+    private static boolean isUsefulFood(ItemStack stack) {
+        var food = stack.getItem().getFoodComponent();
+        return food != null && food.getHunger() > 0 && food.getStatusEffects().isEmpty();
+    }
+
+    private void eatIfHurt(MahoragaCompanion companion) {
+        for (int slot = 0; slot < carriedItems.size(); slot++) {
+            var stack = carriedItems.getStack(slot);
+            if (!stack.isEmpty()) {
+                float healing = stack.getItem().getFoodComponent().getHunger();
+                if (companion.getMaxHealth() - companion.getHealth() >= healing) {
+                    carriedItems.removeStack(slot, 1);
+                    companion.heal(healing);
+                    companion.playSound(SoundEvents.ENTITY_GENERIC_EAT, 0.6f, 0.9f);
+                    return;
                 }
             }
         }
-        return true;
+    }
+
+    void dropCarriedItems(MahoragaCompanion companion, ServerWorld world) {
+        dropItem(companion, world, heldItem);
+        heldItem = ItemStack.EMPTY;
+        for (int slot = 0; slot < carriedItems.size(); slot++) {
+            dropItem(companion, world, carriedItems.removeStack(slot));
+        }
+    }
+
+    private static void dropItem(MahoragaCompanion companion, ServerWorld world, ItemStack stack) {
+        if (stack.isEmpty()) {
+            return;
+        }
+        Vec3d forward = Vec3d.fromPolar(0, companion.getYaw());
+        var drop = new ItemEntity(world, companion.getX(), companion.getBodyY(0.42), companion.getZ(),
+                stack, forward.x * 0.28, 0.20, forward.z * 0.28);
+        drop.setThrower(companion.getUuid());
+        drop.setToDefaultPickupDelay();
+        world.spawnEntity(drop);
+        companion.swingHand(Hand.MAIN_HAND);
     }
 
     private boolean noticeMob(MahoragaCompanion companion, ServerWorld world, BlockPos anchor, double radius) {
@@ -346,9 +533,18 @@ final class CompanionBehavior {
     }
 
     void interrupt(MahoragaCompanion companion, ServerWorld world) {
-        if (destination != null && companion.isWalking()) {
+        if ((destination != null || offeredItem != null) && companion.isWalking()) {
             companion.getNavigation().stop();
         }
+        closeChest(world);
+        offeredItem = null;
+        destination = null;
+        watchedMob = null;
+        watchedBlock = null;
+        inspectUntil = 0;
+    }
+
+    private void closeChest(ServerWorld world) {
         if (openedChest != null) {
             var block = world.getBlockState(openedChest).getBlock();
             if (block instanceof ChestBlock && ChestBlockEntity.getPlayersLookingInChestCount(world, openedChest) == 0) {
@@ -356,9 +552,5 @@ final class CompanionBehavior {
             }
             openedChest = null;
         }
-        destination = null;
-        watchedMob = null;
-        watchedBlock = null;
-        inspectUntil = 0;
     }
 }

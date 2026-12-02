@@ -21,6 +21,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
 
 public final class CompanionShadows extends PersistentState {
@@ -68,7 +69,7 @@ public final class CompanionShadows extends PersistentState {
         });
     }
 
-    void useBlockThrow(ServerPlayerEntity player, CompanionBlockThrow.Action action, int id, BlockPos pos) {
+    void useBlockThrow(ServerPlayerEntity player, CompanionBlockThrow.Action action, int id, BlockPos pos, Vec3d look) {
         MahoragaCompanion companion = active.get(player.getUuid());
         if (companion == null || !companion.isAlive() || companion.getWorld() != player.getWorld()
                 || !player.isAlive() || player.isSpectator() || !player.canModifyBlocks()
@@ -82,7 +83,7 @@ public final class CompanionShadows extends PersistentState {
             CompanionBlockThrow.sync(player, id, true, Set.of());
             return;
         }
-        companion.blockThrow().handle(companion, player, action, id, pos);
+        companion.blockThrow().handle(companion, player, action, id, pos, look);
     }
 
     void recordVictory(Set<UUID> participants) {

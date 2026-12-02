@@ -21,6 +21,7 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.network.PacketByteBuf;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.TypedActionResult;
@@ -135,20 +136,28 @@ final class CompanionBlockThrowClient {
             if (using) {
                 chargingTicks = Math.min(chargingTicks + 1, CompanionBlockThrow.CHARGE_TICKS);
             } else {
-                send(Action.RELEASE, null);
+                var buffer = actionPacket(Action.RELEASE);
+                buffer.writeFloat(client.player.getPitch());
+                buffer.writeFloat(client.player.getYaw());
+                ClientPlayNetworking.send(CompanionBlockThrow.ACTION, buffer);
                 clear();
             }
         }
     }
 
     private void send(Action action, BlockPos pos) {
-        var buffer = PacketByteBufs.create();
-        buffer.writeByte(action.ordinal());
-        buffer.writeInt(selectionId);
+        var buffer = actionPacket(action);
         if (pos != null) {
             buffer.writeBlockPos(pos);
         }
         ClientPlayNetworking.send(CompanionBlockThrow.ACTION, buffer);
+    }
+
+    private PacketByteBuf actionPacket(Action action) {
+        var buffer = PacketByteBufs.create();
+        buffer.writeByte(action.ordinal());
+        buffer.writeInt(selectionId);
+        return buffer;
     }
 
     private void clear() {

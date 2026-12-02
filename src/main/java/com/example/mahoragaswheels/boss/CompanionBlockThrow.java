@@ -35,6 +35,7 @@ public final class CompanionBlockThrow {
     private static final double COMPANION_REACH = 16.0;
     private static final double RELEASE_REACH = 10.0;
     private static final int TIMEOUT_TICKS = 20 * 30;
+    private static final double AIR_DRAG = 0.99f;
 
     public enum Action {
         BEGIN, PICK, READY, CHARGE, RELEASE, CANCEL
@@ -58,16 +59,27 @@ public final class CompanionBlockThrow {
             }
             Action action = actions[actionId];
             int selectionId = buffer.readInt();
-            if (buffer.readableBytes() != (action == Action.PICK ? Long.BYTES : 0)) {
+            int payloadBytes = action == Action.PICK || action == Action.RELEASE ? Long.BYTES : 0;
+            if (buffer.readableBytes() != payloadBytes) {
                 return;
             }
             BlockPos pos = action == Action.PICK ? buffer.readBlockPos() : null;
+            Vec3d look = null;
+            if (action == Action.RELEASE) {
+                float pitch = buffer.readFloat();
+                float yaw = buffer.readFloat();
+                if (!Float.isFinite(pitch) || !Float.isFinite(yaw) || Math.abs(pitch) > 90.0f) {
+                    return;
+                }
+                look = Vec3d.fromPolar(pitch, MathHelper.wrapDegrees(yaw));
+            }
+            Vec3d releaseLook = look;
             server.execute(() -> CompanionShadows.get(player.getServerWorld())
-                    .useBlockThrow(player, action, selectionId, pos));
+                    .useBlockThrow(player, action, selectionId, pos, releaseLook));
         });
     }
 
-    void handle(MahoragaCompanion companion, ServerPlayerEntity player, Action action, int id, BlockPos pos) {
+    void handle(MahoragaCompanion companion, ServerPlayerEntity player, Action action, int id, BlockPos pos, Vec3d look) {
         ServerWorld world = player.getServerWorld();
         long now = world.getTime();
         if (action == Action.BEGIN) {
@@ -121,7 +133,7 @@ public final class CompanionBlockThrow {
             }
             case RELEASE -> {
                 if (phase == Action.CHARGE) {
-                    release(companion, player, world, chargeFraction(now - chargeStart));
+                    release(companion, player, world, chargeFraction(now - chargeStart), look);
                     reset(player);
                 }
             }
@@ -202,19 +214,18 @@ public final class CompanionBlockThrow {
                 && !state.hasBlockEntity() && state.getBlock().asItem() != Items.AIR;
     }
 
-    private void release(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world, float strength) {
+    private void release(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
+                         float strength, Vec3d look) {
         double range = throwRange(strength);
         float speed = throwSpeed(strength);
         float damage = throwDamage(strength);
         Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.60), companion.getZ());
-        Vec3d aim = aimPoint(companion, player, range);
+        Vec3d aim = aimPoint(companion, player, world, look, range);
         Vec3d towardsAim = aim.subtract(origin);
-        if (towardsAim.lengthSquared() < 0.25) {
-            towardsAim = player.getRotationVec(1.0f).multiply(range);
+        if (towardsAim.lengthSquared() < 1.0e-8) {
+            towardsAim = look.multiply(range);
         }
-        double horizontalTime = Math.min(range, towardsAim.horizontalLength()) / speed;
-        double lift = Math.min(7.0, 0.0225 * horizontalTime * horizontalTime);
-        Vec3d launch = towardsAim.add(0, lift, 0);
+        Vec3d launch = launchVelocity(towardsAim, speed);
         int launched = 0;
         for (var entry : blocks.entrySet()) {
             BlockPos pos = entry.getKey();
@@ -246,7 +257,7 @@ public final class CompanionBlockThrow {
             projectile.setItem(item);
             projectile.setPosition(origin);
             projectile.setCommandThrow(origin, range, damage);
-            projectile.setVelocity(launch.x, launch.y, launch.z, speed, blocks.size() > 1 ? 2.4f : 0.0f);
+            projectile.setVelocity(launch.x, launch.y, launch.z, speed, 0.0f);
             if (world.spawnEntity(projectile)) {
                 launched++;
             } else {
@@ -262,13 +273,54 @@ public final class CompanionBlockThrow {
         }
     }
 
-    private static Vec3d aimPoint(MahoragaCompanion companion, ServerPlayerEntity player, double range) {
+    private static Vec3d aimPoint(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
+                                 Vec3d look, double range) {
         Vec3d eye = player.getEyePos();
-        Vec3d travel = player.getRotationVec(1.0f).multiply(range);
-        Vec3d blockAim = player.raycast(range, 1.0f, false).getPos();
+        Vec3d travel = look.multiply(range);
+        Vec3d blockAim = world.raycast(new RaycastContext(eye, eye.add(travel), RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE, player)).getPos();
         var entityAim = ProjectileUtil.raycast(player, eye, blockAim, player.getBoundingBox().stretch(travel).expand(1.0),
                 companion::canHitCommandThrow, eye.squaredDistanceTo(blockAim));
         return entityAim == null ? blockAim : entityAim.getPos();
+    }
+
+    private static Vec3d launchVelocity(Vec3d displacement, float speed) {
+        double speedSquared = (double) speed * speed;
+        Vec3d closest = displacement;
+        double leastRequired = Double.POSITIVE_INFINITY;
+        for (int tick = 1; tick <= 70; tick++) {
+            Vec3d required = velocityForArrival(displacement, tick);
+            double requiredSpeed = required.lengthSquared();
+            if (requiredSpeed < leastRequired) {
+                leastRequired = requiredSpeed;
+                closest = required;
+            }
+            if (requiredSpeed <= speedSquared) {
+                double lower = tick - 1;
+                double upper = tick;
+                for (int step = 0; step < 16; step++) {
+                    double time = (lower + upper) * 0.5;
+                    if (velocityForArrival(displacement, time).lengthSquared() > speedSquared) {
+                        lower = time;
+                    } else {
+                        upper = time;
+                    }
+                }
+                return velocityForArrival(displacement, upper);
+            }
+        }
+        return closest;
+    }
+
+    private static Vec3d velocityForArrival(Vec3d displacement, double time) {
+        // ThrownEntity advances by its current velocity before applying drag and gravity.
+        int ticks = (int) time;
+        double partialTick = time - ticks;
+        double drag = Math.pow(AIR_DRAG, ticks);
+        double travel = (1.0 - drag) / (1.0 - AIR_DRAG);
+        double fall = MahoragaThrownBlock.FLIGHT_GRAVITY
+                * ((ticks - travel) / (1.0 - AIR_DRAG) + partialTick * travel);
+        return displacement.add(0, fall, 0).multiply(1.0 / (travel + partialTick * drag));
     }
 
     private static float chargeFraction(long elapsed) {
