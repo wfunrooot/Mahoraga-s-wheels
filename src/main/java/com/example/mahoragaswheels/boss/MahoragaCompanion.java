@@ -11,6 +11,7 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityDimensions;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.ItemEntity;
@@ -28,6 +29,7 @@ import net.minecraft.entity.data.TrackedData;
 import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.PathAwareEntity;
+import net.minecraft.entity.passive.TameableEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
@@ -91,6 +93,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
 
     private final Map<UUID, PlayerThreat> playerThreats = new HashMap<>();
     private final CompanionProjectileGuard projectileGuard = new CompanionProjectileGuard();
+    private final CompanionBlockThrow blockThrow = new CompanionBlockThrow();
     private final CompanionBehavior behavior = new CompanionBehavior();
     private final EntityNavigation flyingNavigation;
     private final MoveControl flyingControl;
@@ -227,6 +230,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
             goToShadow();
             return;
         }
+        blockThrow.expire(player, world.getTime());
         double ownerDistance = distanceTo(player);
         if (ownerDistance <= NEAR_OWNER) {
             lastNearOwner = age;
@@ -281,6 +285,26 @@ public final class MahoragaCompanion extends PathAwareEntity {
 
     private ServerPlayerEntity findOwner(ServerWorld world) {
         return owner == null ? null : world.getServer().getPlayerManager().getPlayer(owner);
+    }
+
+    CompanionBlockThrow blockThrow() {
+        return blockThrow;
+    }
+
+    boolean canHitCommandThrow(Entity entity) {
+        if (entity == this || !(entity instanceof LivingEntity living) || !living.isAlive()
+                || !(getWorld() instanceof ServerWorld world)) {
+            return false;
+        }
+        ServerPlayerEntity playerOwner = findOwner(world);
+        if (playerOwner == null || playerOwner == entity || playerOwner.getWorld() != world
+                || playerOwner.isTeammate(entity)) {
+            return false;
+        }
+        if (entity instanceof ServerPlayerEntity player) {
+            return canThrowAt(playerOwner, player);
+        }
+        return !(entity instanceof TameableEntity tameable && tameable.isOwner(playerOwner));
     }
 
     private void flyTowards(ServerWorld world, LivingEntity target, Vec3d offset, Vec3d flight) {
@@ -672,6 +696,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
     @Override
     public void remove(RemovalReason reason) {
         if (owner != null && getWorld() instanceof ServerWorld world) {
+            blockThrow.cancelIfActive(findOwner(world));
             behavior.interrupt(this, world);
             if (flightTicket != null) {
                 world.getChunkManager().removeTicket(FOLLOW_TICKET, flightTicket, TICKET_RADIUS, getUuid());

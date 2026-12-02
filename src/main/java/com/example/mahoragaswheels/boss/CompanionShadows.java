@@ -20,6 +20,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.PersistentState;
 
 public final class CompanionShadows extends PersistentState {
@@ -37,6 +38,7 @@ public final class CompanionShadows extends PersistentState {
     }
 
     static void register() {
+        CompanionBlockThrow.register();
         ServerPlayNetworking.registerGlobalReceiver(TOGGLE, (server, player, handler, buffer, sender) ->
                 server.execute(() -> get(player.getServerWorld()).toggle(player)));
         ServerPlayNetworking.registerGlobalReceiver(CompanionAdaptation.REQUEST, (server, player, handler, buffer, sender) ->
@@ -64,6 +66,23 @@ public final class CompanionShadows extends PersistentState {
             state.forgetAttacker(uuid);
             state.nextToggle.remove(uuid);
         });
+    }
+
+    void useBlockThrow(ServerPlayerEntity player, CompanionBlockThrow.Action action, int id, BlockPos pos) {
+        MahoragaCompanion companion = active.get(player.getUuid());
+        if (companion == null || !companion.isAlive() || companion.getWorld() != player.getWorld()
+                || !player.isAlive() || player.isSpectator() || !player.canModifyBlocks()
+                || WheelManager.findWheel(player) == null) {
+            if (companion != null) {
+                companion.blockThrow().cancelIfActive(player);
+            }
+            if (action == CompanionBlockThrow.Action.BEGIN) {
+                CompanionBlockThrow.tell(player, "need_companion");
+            }
+            CompanionBlockThrow.sync(player, id, true, Set.of());
+            return;
+        }
+        companion.blockThrow().handle(companion, player, action, id, pos);
     }
 
     void recordVictory(Set<UUID> participants) {

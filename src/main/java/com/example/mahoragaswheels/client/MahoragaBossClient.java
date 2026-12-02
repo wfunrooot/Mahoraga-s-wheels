@@ -16,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 public final class MahoragaBossClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        CompanionBlockThrowClient.register();
         EntityRendererRegistry.register(MahoragaRitual.BOSS, context -> new MahoragaBossRenderer<>(context, 1.75f));
         EntityRendererRegistry.register(MahoragaRitual.COMPANION,
                 context -> new MahoragaBossRenderer<>(context, 1.33f));

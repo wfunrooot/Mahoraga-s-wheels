@@ -13,10 +13,14 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 public final class MahoragaThrownBlock extends ThrownItemEntity {
     private static final float IMPACT_DAMAGE = 17.0f;
+    private float damage = IMPACT_DAMAGE;
+    private Vec3d commandOrigin;
+    private double commandRangeSquared;
 
     public MahoragaThrownBlock(EntityType<? extends MahoragaThrownBlock> type, World world) {
         super(type, world);
@@ -32,12 +36,24 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
         return 0.045f;
     }
 
+    void setCommandThrow(Vec3d origin, double range, float damage) {
+        commandOrigin = origin;
+        commandRangeSquared = range * range;
+        this.damage = damage;
+    }
+
     @Override
     protected boolean canHit(Entity entity) {
-        if (!(entity instanceof ServerPlayerEntity player) || !super.canHit(entity)) {
+        if (!super.canHit(entity)) {
             return false;
         }
         Entity thrower = getOwner();
+        if (commandOrigin != null && thrower instanceof MahoragaCompanion companion) {
+            return companion.canHitCommandThrow(entity);
+        }
+        if (!(entity instanceof ServerPlayerEntity player)) {
+            return false;
+        }
         return (thrower instanceof MahoragaBossEntity boss && boss.isActiveParticipant(player))
                 || (thrower instanceof MahoragaCompanion companion && companion.canThrowAt(player));
     }
@@ -46,12 +62,16 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     protected void onEntityHit(EntityHitResult hit) {
         super.onEntityHit(hit);
         if (getWorld() instanceof ServerWorld && canHit(hit.getEntity())) {
-            hit.getEntity().damage(getDamageSources().thrown(this, getOwner()), IMPACT_DAMAGE);
+            hit.getEntity().damage(getDamageSources().thrown(this, getOwner()), damage);
         }
     }
 
     @Override
     protected void onCollision(HitResult hit) {
+        if (commandOrigin != null && hit.getPos().squaredDistanceTo(commandOrigin) > commandRangeSquared) {
+            discard();
+            return;
+        }
         super.onCollision(hit);
         if (getWorld() instanceof ServerWorld world) {
             var state = Block.getBlockFromItem(getStack().getItem()).getDefaultState();
@@ -65,7 +85,8 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     @Override
     public void tick() {
         super.tick();
-        if (!getWorld().isClient && age >= 70) {
+        if (!getWorld().isClient && (age >= 70 || (commandOrigin != null
+                && getPos().squaredDistanceTo(commandOrigin) > commandRangeSquared))) {
             discard();
         }
     }
