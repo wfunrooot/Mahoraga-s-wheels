@@ -40,6 +40,7 @@ public final class CompanionShadows extends PersistentState {
 
     static void register() {
         CompanionBlockThrow.register();
+        WorldSlash.register();
         ServerPlayNetworking.registerGlobalReceiver(TOGGLE, (server, player, handler, buffer, sender) ->
                 server.execute(() -> get(player.getServerWorld()).toggle(player)));
         ServerPlayNetworking.registerGlobalReceiver(CompanionAdaptation.REQUEST, (server, player, handler, buffer, sender) ->
@@ -67,6 +68,40 @@ public final class CompanionShadows extends PersistentState {
             state.forgetAttacker(uuid);
             state.nextToggle.remove(uuid);
         });
+    }
+
+    void useWorldSlash(ServerPlayerEntity player, Vec3d look) {
+        if (!player.isAlive() || player.isSpectator()) {
+            return;
+        }
+        var wheel = WheelManager.findWheel(player);
+        if (wheel == null || !WorldSlash.hasCompletedWheel(key -> WheelData.getStage(wheel, key))) {
+            player.sendMessage(WorldSlash.message("need_wheel"), true);
+            return;
+        }
+        UUID owner = player.getUuid();
+        MahoragaCompanion companion = active.get(owner);
+        if (companion == null || !companion.isAlive() || companion.getWorld() != player.getWorld()
+                || companion.squaredDistanceTo(player) > WorldSlash.COMPANION_DISTANCE * WorldSlash.COMPANION_DISTANCE) {
+            player.sendMessage(WorldSlash.message("need_companion"), true);
+            return;
+        }
+        var profile = profile(owner);
+        if (!profile.hasCompletedAdaptation()) {
+            player.sendMessage(WorldSlash.message("need_adaptation"), true);
+            return;
+        }
+        ServerWorld world = player.getServerWorld();
+        long now = world.getServer().getOverworld().getTime();
+        long remaining = profile.nextWorldSlash() - now;
+        if (remaining > 0) {
+            player.sendMessage(WorldSlash.message("cooldown", (remaining + 19L) / 20L), true);
+            return;
+        }
+        profile.startWorldSlashCooldown(now);
+        markDirty();
+        WorldSlash.cast(world, player, companion, look);
+        player.sendMessage(WorldSlash.message("used"), true);
     }
 
     void useBlockThrow(ServerPlayerEntity player, CompanionBlockThrow.Action action, int id, BlockPos pos, Vec3d look) {

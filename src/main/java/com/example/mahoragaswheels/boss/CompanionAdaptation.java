@@ -33,6 +33,7 @@ public final class CompanionAdaptation {
     private final int[] active = new int[BRANCHES.length];
     private final float[] progress = new float[BRANCHES.length];
     private int height = MIN_HEIGHT;
+    private long nextWorldSlash;
 
     static Branch classify(DamageSource source) {
         DamageCategory.Result result = DamageCategory.classify(source);
@@ -98,6 +99,23 @@ public final class CompanionAdaptation {
         height = value;
     }
 
+    boolean hasCompletedAdaptation() {
+        for (int stage : reached) {
+            if (stage < WheelData.MAX_STAGE) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    long nextWorldSlash() {
+        return nextWorldSlash;
+    }
+
+    void startWorldSlashCooldown(long now) {
+        nextWorldSlash = now + WorldSlash.COOLDOWN_TICKS;
+    }
+
     private static float requirement(int stage, MahoragasConfig config) {
         float configured = config.requirement(stage);
         return Float.isFinite(configured) ? Math.max(0.01f, configured) : Float.MAX_VALUE;
@@ -106,6 +124,7 @@ public final class CompanionAdaptation {
     NbtCompound write() {
         var nbt = new NbtCompound();
         nbt.putInt("Height", height);
+        nbt.putLong("NextWorldSlash", nextWorldSlash);
         for (Branch branch : BRANCHES) {
             int i = branch.ordinal();
             var entry = new NbtCompound();
@@ -119,6 +138,7 @@ public final class CompanionAdaptation {
 
     static CompanionAdaptation read(NbtCompound nbt) {
         var profile = new CompanionAdaptation();
+        profile.nextWorldSlash = Math.max(0L, nbt.getLong("NextWorldSlash"));
         int storedHeight = nbt.getInt("Height");
         if (validHeight(storedHeight)) {
             profile.height = storedHeight;

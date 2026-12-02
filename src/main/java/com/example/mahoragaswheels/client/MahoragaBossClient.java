@@ -2,6 +2,7 @@ package com.example.mahoragaswheels.client;
 
 import com.example.mahoragaswheels.boss.MahoragaRitual;
 import com.example.mahoragaswheels.boss.CompanionShadows;
+import com.example.mahoragaswheels.boss.WorldSlash;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -26,10 +27,20 @@ public final class MahoragaBossClient implements ClientModInitializer {
         KeyBinding toggle = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.mahoragas_wheels.companion", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H,
                 "key.categories.mahoragas_wheels"));
+        KeyBinding worldSlash = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.mahoragas_wheels.world_slash", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J,
+                "key.categories.mahoragas_wheels"));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (toggle.wasPressed() && client.player != null && client.currentScreen == null
                     && ClientPlayNetworking.canSend(CompanionShadows.TOGGLE)) {
                 ClientPlayNetworking.send(CompanionShadows.TOGGLE, PacketByteBufs.create());
+            }
+            if (worldSlash.wasPressed() && client.player != null && client.currentScreen == null
+                    && ClientPlayNetworking.canSend(WorldSlash.ACTIVATE)) {
+                var buffer = PacketByteBufs.create();
+                buffer.writeFloat(client.player.getPitch());
+                buffer.writeFloat(client.player.getYaw());
+                ClientPlayNetworking.send(WorldSlash.ACTIVATE, buffer);
             }
         });
     }

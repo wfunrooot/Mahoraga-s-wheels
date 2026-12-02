@@ -273,8 +273,8 @@ public final class CompanionBlockThrow {
         }
     }
 
-    private static Vec3d aimPoint(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
-                                 Vec3d look, double range) {
+    static Vec3d aimPoint(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
+                          Vec3d look, double range) {
         Vec3d eye = player.getEyePos();
         Vec3d travel = look.multiply(range);
         Vec3d blockAim = world.raycast(new RaycastContext(eye, eye.add(travel), RaycastContext.ShapeType.COLLIDER,
