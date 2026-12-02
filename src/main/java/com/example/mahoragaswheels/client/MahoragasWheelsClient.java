@@ -2,6 +2,7 @@ package com.example.mahoragaswheels.client;
 
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelNetworking;
+import com.example.mahoragaswheels.boss.CompanionAdaptation;
 import dev.emi.trinkets.api.client.TrinketRendererRegistry;
 import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
@@ -65,6 +66,14 @@ public class MahoragasWheelsClient implements ClientModInitializer {
                     screen.update(list);
                 } else if (open) {
                     client.setScreen(new WheelScreen(list));
+                }
+            });
+        });
+        ClientPlayNetworking.registerGlobalReceiver(CompanionAdaptation.SYNC, (client, handler, buf, sender) -> {
+            CompanionAdaptation.View view = CompanionAdaptation.readView(buf);
+            client.execute(() -> {
+                if (client.currentScreen instanceof WheelScreen screen) {
+                    screen.updateCompanion(view);
                 }
             });
         });

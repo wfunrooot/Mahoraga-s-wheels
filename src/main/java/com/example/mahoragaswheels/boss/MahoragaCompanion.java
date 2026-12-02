@@ -11,14 +11,21 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EntityDimensions;
+import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.control.FlightMoveControl;
+import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.ai.pathing.BirdNavigation;
 import net.minecraft.entity.ai.pathing.EntityNavigation;
+import net.minecraft.entity.ai.pathing.MobNavigation;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.PathAwareEntity;
 import net.minecraft.item.ItemStack;
@@ -63,6 +70,8 @@ public final class MahoragaCompanion extends PathAwareEntity {
             "mahoragas_wheels_companion_flight", Comparator.<UUID>naturalOrder(), 40);
     private static final TagKey<Block> ESCAPE_BREAKABLE = TagKey.of(
             RegistryKeys.BLOCK, new Identifier(MahoragasWheels.MOD_ID, "companion_escape_breakable"));
+    private static final TrackedData<Integer> BODY_HEIGHT = DataTracker.registerData(
+            MahoragaCompanion.class, TrackedDataHandlerRegistry.INTEGER);
     private record PlayerThreat(float remaining, long expires, boolean retaliating) {
         static PlayerThreat addDamage(PlayerThreat previous, float lost, long now) {
             float total = lost + (previous != null && !previous.isExpired(now) ? previous.remaining : 0.0f);
@@ -82,7 +91,14 @@ public final class MahoragaCompanion extends PathAwareEntity {
 
     private final Map<UUID, PlayerThreat> playerThreats = new HashMap<>();
     private final CompanionProjectileGuard projectileGuard = new CompanionProjectileGuard();
+    private final CompanionBehavior behavior = new CompanionBehavior();
+    private final EntityNavigation flyingNavigation;
+    private final MoveControl flyingControl;
+    private EntityNavigation walkingNavigation;
+    private MoveControl walkingControl;
+    private CompanionAdaptation adaptation;
     private UUID owner;
+    private int appliedHeight = CompanionAdaptation.MIN_HEIGHT;
     private ChunkPos flightTicket;
     private Vec3d previousPosition;
     private int lastNearOwner = -1000;
@@ -91,10 +107,13 @@ public final class MahoragaCompanion extends PathAwareEntity {
     private Vec3d escapeTarget;
     private int escapeUntil;
     private int nextMeleeAge;
+    private int alertUntil;
 
     public MahoragaCompanion(EntityType<? extends MahoragaCompanion> type, World world) {
         super(type, world);
-        moveControl = new FlightMoveControl(this, 55, true);
+        flyingNavigation = getNavigation();
+        flyingControl = new FlightMoveControl(this, 55, true);
+        moveControl = flyingControl;
         setNoGravity(true);
         setPersistent();
     }
@@ -115,8 +134,86 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return navigation;
     }
 
-    void bind(UUID owner) {
+    @Override
+    protected void initDataTracker() {
+        super.initDataTracker();
+        dataTracker.startTracking(BODY_HEIGHT, CompanionAdaptation.MIN_HEIGHT);
+    }
+
+    @Override
+    public void onTrackedDataSet(TrackedData<?> key) {
+        super.onTrackedDataSet(key);
+        if (BODY_HEIGHT.equals(key)) {
+            appliedHeight = dataTracker.get(BODY_HEIGHT);
+            calculateDimensions();
+        }
+    }
+
+    @Override
+    public EntityDimensions getDimensions(EntityPose pose) {
+        return super.getDimensions(pose).scaled(bodyScale());
+    }
+
+    public float bodyScale() {
+        return Math.max(CompanionAdaptation.MIN_HEIGHT, appliedHeight) / (float) CompanionAdaptation.MIN_HEIGHT;
+    }
+
+    void bind(UUID owner, CompanionAdaptation adaptation) {
         this.owner = owner;
+        this.adaptation = adaptation;
+        dataTracker.set(BODY_HEIGHT, adaptation.height());
+    }
+
+    boolean trySetHeight(int height) {
+        float scale = height / (float) CompanionAdaptation.MIN_HEIGHT;
+        Box resized = super.getDimensions(getPose()).scaled(scale).getBoxAt(getPos());
+        if (height > appliedHeight && (!getWorld().getWorldBorder().contains(resized)
+                || resized.maxY >= getWorld().getTopY() || !getWorld().isSpaceEmpty(this, resized))) {
+            return false;
+        }
+        dataTracker.set(BODY_HEIGHT, height);
+        return true;
+    }
+
+    @Override
+    public boolean damage(DamageSource source, float amount) {
+        if (adaptation == null || !(getWorld() instanceof ServerWorld world) || !isAlive() || amount <= 0.0f) {
+            return super.damage(source, amount);
+        }
+        CompanionAdaptation.Branch branch = CompanionAdaptation.classify(source);
+        if (branch == null) {
+            return super.damage(source, amount);
+        }
+        float reduced = amount * (1.0f - adaptation.resistance(branch, MahoragasWheels.CONFIG));
+        if (reduced <= 0.0f) {
+            return false;
+        }
+        float before = getHealth();
+        boolean damaged = super.damage(source, reduced);
+        if (damaged && adaptation.gain(branch, before - getHealth(), MahoragasWheels.CONFIG)) {
+            CompanionShadows.get(world).adaptationChanged(findOwner(world));
+        }
+        return damaged;
+    }
+
+    void useWalking(boolean walking) {
+        if (walking == (navigation != flyingNavigation)) {
+            return;
+        }
+        navigation.stop();
+        if (walking && walkingNavigation == null) {
+            var walkingPaths = new MobNavigation(this, getWorld());
+            walkingPaths.setCanEnterOpenDoors(true);
+            walkingNavigation = walkingPaths;
+            walkingControl = new MoveControl(this);
+        }
+        navigation = walking ? walkingNavigation : flyingNavigation;
+        moveControl = walking ? walkingControl : flyingControl;
+        setNoGravity(!walking);
+    }
+
+    boolean isWalking() {
+        return navigation != flyingNavigation;
     }
 
     @Override
@@ -139,19 +236,47 @@ public final class MahoragaCompanion extends PathAwareEntity {
         if (continueEscape(world)) {
             return;
         }
-        if (age % TRAP_SAMPLE_INTERVAL == 0) {
+        Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
+        boolean waitingAtEntrance = behavior.waitAtEntrance(this, world, player, toOwner);
+        if (waitingAtEntrance) {
+            trapped = false;
+            stalledSamples = 0;
+        } else if (age % TRAP_SAMPLE_INTERVAL == 0) {
             checkForTrap(world, player, ownerDistance);
             if (continueEscape(world)) {
                 return;
             }
         }
         if (!trapped && ownerDistance <= NEAR_OWNER && projectileGuard.guard(this, world, player)) {
+            alertUntil = age + 50;
+            behavior.interrupt(this, world);
+            useWalking(false);
             return;
         }
-        if (!defendOwner(world, player, ownerDistance)) {
-            Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
-            flyTowards(world, player, toOwner, flightStep(toOwner));
+        if (defendOwner(world, player, ownerDistance)) {
+            alertUntil = age + 50;
+            behavior.interrupt(this, world);
+            return;
         }
+        boolean alert = age < alertUntil || player.getRecentDamageSource() != null;
+        if (waitingAtEntrance && alert) {
+            behavior.interrupt(this, world);
+            useWalking(true);
+            getNavigation().stop();
+            getLookControl().lookAt(player, 55.0f, 45.0f);
+            return;
+        }
+        if (!alert && (waitingAtEntrance || ownerDistance <= 12.0)
+                && behavior.explore(this, world, player, waitingAtEntrance)) {
+            return;
+        }
+        behavior.interrupt(this, world);
+        if (waitingAtEntrance) {
+            getNavigation().stop();
+            setVelocity(Vec3d.ZERO);
+            return;
+        }
+        flyTowards(world, player, toOwner, alert ? flightStep(toOwner) : flightStep(toOwner, 5.0, 1.75));
     }
 
     private ServerPlayerEntity findOwner(ServerWorld world) {
@@ -159,6 +284,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
     }
 
     private void flyTowards(ServerWorld world, LivingEntity target, Vec3d offset, Vec3d flight) {
+        useWalking(false);
         if (flight.lengthSquared() == 0.0) {
             getNavigation().stop();
             setVelocity(Vec3d.ZERO);
@@ -233,6 +359,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return false;
         }
         setTarget(enemy);
+        useWalking(false);
         getLookControl().lookAt(enemy, 55.0f, 45.0f);
         if (getBoundingBox().expand(1.7, 0.35, 1.7).intersects(enemy.getBoundingBox()) && canSee(enemy)) {
             getNavigation().stop();
@@ -306,7 +433,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return;
         }
         if (!trapped && age - lastNearOwner <= 200) {
-            trapped = isBoxedIn(world);
+            trapped = isBoxedIn(world) && !behavior.recheckEntrance(this, world, player);
         }
         if (!trapped) {
             return;
@@ -340,17 +467,18 @@ public final class MahoragaCompanion extends PathAwareEntity {
     }
 
     private boolean isBoxedIn(ServerWorld world) {
+        Box standardBody = getType().getDimensions().getBoxAt(getPos());
         int blockedSides = 0;
         for (Direction side : Direction.Type.HORIZONTAL) {
-            if (blockedDirection(world, side)) {
+            if (blockedDirection(world, standardBody, side)) {
                 blockedSides++;
             }
         }
-        return blockedSides == 4 || (blockedSides >= 3 && blockedDirection(world, Direction.UP));
+        return blockedSides == 4 || (blockedSides >= 3 && blockedDirection(world, standardBody, Direction.UP));
     }
 
-    private boolean blockedDirection(ServerWorld world, Direction side) {
-        Box sample = sweptBox(getBoundingBox(), Vec3d.of(side.getVector()).multiply(2.5));
+    private boolean blockedDirection(ServerWorld world, Box body, Direction side) {
+        Box sample = sweptBox(body, Vec3d.of(side.getVector()).multiply(2.5));
         return world.getBlockCollisions(this, sample).iterator().hasNext();
     }
 
@@ -390,6 +518,8 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return false;
         }
         getNavigation().stop();
+        useWalking(false);
+        behavior.interrupt(this, world);
         setVelocity(step);
         return true;
     }
@@ -495,13 +625,14 @@ public final class MahoragaCompanion extends PathAwareEntity {
             for (int dy = 0; dy <= 2; dy++) {
                 BlockPos feet = base.add(0, dy == 2 ? -1 : dy, 0);
                 BlockPos floor = feet.down();
-                if (!world.isInBuildLimit(feet.up(3)) || !world.getWorldBorder().contains(feet)
+                if (!world.isInBuildLimit(feet) || !world.getWorldBorder().contains(feet)
                         || !world.getBlockState(floor).isSideSolidFullSquare(world, floor, Direction.UP)) {
                     continue;
                 }
                 Vec3d position = Vec3d.ofBottomCenter(feet);
                 var box = getBoundingBox().offset(position.subtract(getPos()));
-                if (world.isSpaceEmpty(this, box) && world.getOtherEntities(this, box,
+                if (box.maxY < world.getTopY() && world.getWorldBorder().contains(box)
+                        && world.isSpaceEmpty(this, box) && world.getOtherEntities(this, box,
                         entity -> entity.isAlive() && entity.isCollidable()).isEmpty()) {
                     refreshPositionAndAngles(position.x, position.y, position.z, player.getYaw(), 0.0f);
                     return true;
@@ -541,6 +672,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
     @Override
     public void remove(RemovalReason reason) {
         if (owner != null && getWorld() instanceof ServerWorld world) {
+            behavior.interrupt(this, world);
             if (flightTicket != null) {
                 world.getChunkManager().removeTicket(FOLLOW_TICKET, flightTicket, TICKET_RADIUS, getUuid());
                 flightTicket = null;

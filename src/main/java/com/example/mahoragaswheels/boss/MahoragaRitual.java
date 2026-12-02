@@ -50,7 +50,7 @@ public final class MahoragaRitual implements ModInitializer {
     public static final EntityType<MahoragaCompanion> COMPANION = Registry.register(
             Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_companion"),
             EntityType.Builder.<MahoragaCompanion>create(MahoragaCompanion::new, SpawnGroup.CREATURE)
-                    .setDimensions(1.05f, 2.65f).maxTrackingRange(8).disableSaving()
+                    .setDimensions(1.05f, 2.5f).maxTrackingRange(8).disableSaving()
                     .build(MahoragasWheels.MOD_ID + ":mahoraga_companion"));
 
     @Override

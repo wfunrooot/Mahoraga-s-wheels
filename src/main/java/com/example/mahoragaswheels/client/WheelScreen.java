@@ -4,10 +4,12 @@ import com.example.mahoragaswheels.DamageCategory;
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
 import com.example.mahoragaswheels.WheelNetworking;
+import com.example.mahoragaswheels.boss.CompanionAdaptation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
@@ -36,6 +38,10 @@ public class WheelScreen extends Screen {
     private static final int CHECKLIST_ROW_HEIGHT = 21;
 
     private List<WheelNetworking.EntryView> entries;
+    private List<WheelNetworking.EntryView> companionEntries = List.of();
+    private CompanionAdaptation.View companionView;
+    private boolean companionTab;
+    private int wheelIndex, companionIndex;
     private List<PendingBranch> pendingBranches;
     private final List<GoldButton> rows = new ArrayList<>();
     private int selectedIndex;
@@ -48,6 +54,7 @@ public class WheelScreen extends Screen {
     private int checklistPage;
     private int checklistColumns, checklistRows;
     private GoldButton checklistToggle, checklistPrevious, checklistNext;
+    private GoldButton wheelTabButton, companionTabButton, smaller, larger;
 
     public WheelScreen(List<WheelNetworking.EntryView> entries) {
         super(label("title"));
@@ -56,22 +63,65 @@ public class WheelScreen extends Screen {
     }
 
     public void update(List<WheelNetworking.EntryView> newEntries) {
-        WheelNetworking.EntryView selected = selectedEntry();
+        int oldIndex = companionTab ? wheelIndex : selectedIndex;
+        WheelNetworking.EntryView selected = oldIndex < entries.size() ? entries.get(oldIndex) : null;
         entries = newEntries;
         pendingBranches = pendingFixedBranches(newEntries);
-        selectedIndex = Math.min(selectedIndex, Math.max(0, entries.size() - 1));
+        int updatedIndex = Math.min(oldIndex, Math.max(0, entries.size() - 1));
         if (selected != null) {
             for (int i = 0; i < entries.size(); i++) {
                 if (entries.get(i).key().equals(selected.key())) {
-                    selectedIndex = i;
+                    updatedIndex = i;
                     break;
                 }
             }
         }
+        if (companionTab) {
+            wheelIndex = updatedIndex;
+            return;
+        }
+        selectedIndex = updatedIndex;
         if (rowsPerPage > 0) {
             page = selectedIndex / rowsPerPage;
             refreshButtons();
         }
+    }
+
+    public void updateCompanion(CompanionAdaptation.View view) {
+        companionView = view;
+        companionEntries = view.entries().stream().map(entry -> {
+            String key = entry.branch().name().toLowerCase(Locale.ROOT);
+            return new WheelNetworking.EntryView(key, label("companion.branch." + key).getString(),
+                    entry.reached(), entry.active(), entry.resistance(), entry.progress());
+        }).toList();
+        companionIndex = Math.min(companionIndex, Math.max(0, companionEntries.size() - 1));
+        if (companionTab) {
+            selectedIndex = Math.min(selectedIndex, Math.max(0, companionEntries.size() - 1));
+            page = selectedIndex / rowsPerPage;
+            refreshButtons();
+        }
+    }
+
+    private List<WheelNetworking.EntryView> visibleEntries() {
+        return companionTab ? companionEntries : entries;
+    }
+
+    private void selectTab(boolean useCompanion) {
+        if (useCompanion == companionTab) {
+            return;
+        }
+        if (companionTab) {
+            companionIndex = selectedIndex;
+        } else {
+            wheelIndex = selectedIndex;
+        }
+        companionTab = useCompanion;
+        selectedIndex = useCompanion ? companionIndex : wheelIndex;
+        page = selectedIndex / rowsPerPage;
+        if (useCompanion && ClientPlayNetworking.canSend(CompanionAdaptation.REQUEST)) {
+            ClientPlayNetworking.send(CompanionAdaptation.REQUEST, PacketByteBufs.create());
+        }
+        refreshButtons();
     }
 
     @Override
@@ -93,6 +143,12 @@ public class WheelScreen extends Screen {
         int rowHeight = listWidth >= 195 ? 23 : 31;
         rowsPerPage = Math.max(1, (bodyBottom - bodyY - 45) / (rowHeight + 2));
         page = selectedIndex / rowsPerPage;
+        int tabWidth = Math.min(115, (panelWidth - 24) / 2);
+        int centerX = (left + right) / 2;
+        wheelTabButton = addDrawableChild(new GoldButton(centerX - tabWidth - 3, top + 5, tabWidth, BUTTON_HEIGHT,
+                label("tab_wheel"), false, button -> selectTab(false)));
+        companionTabButton = addDrawableChild(new GoldButton(centerX + 3, top + 5, tabWidth, BUTTON_HEIGHT,
+                label("tab_companion"), false, button -> selectTab(true)));
 
         rows.clear();
         for (int i = 0; i < rowsPerPage; i++) {
@@ -117,6 +173,10 @@ public class WheelScreen extends Screen {
                     showChecklist = !showChecklist;
                     refreshButtons();
                 }));
+        smaller = button(left + 9, bottom - 23, 19, Text.literal("-"), "companion.smaller",
+                () -> changeHeight(-CompanionAdaptation.HEIGHT_STEP));
+        larger = button(left + 119, bottom - 23, 19, Text.literal("+"), "companion.larger",
+                () -> changeHeight(CompanionAdaptation.HEIGHT_STEP));
         addDrawableChild(new GoldButton(right - 81, bottom - 23, 72, BUTTON_HEIGHT,
                 label("close"), false, button -> close()));
         refreshButtons();
@@ -135,38 +195,47 @@ public class WheelScreen extends Screen {
     }
 
     private int pageCount() {
-        return Math.max(1, (entries.size() + rowsPerPage - 1) / rowsPerPage);
+        return Math.max(1, (visibleEntries().size() + rowsPerPage - 1) / rowsPerPage);
     }
 
     private WheelNetworking.EntryView selectedEntry() {
-        return entries.isEmpty() ? null : entries.get(selectedIndex);
+        List<WheelNetworking.EntryView> visible = visibleEntries();
+        return visible.isEmpty() ? null : visible.get(selectedIndex);
     }
 
     private void refreshButtons() {
+        List<WheelNetworking.EntryView> visible = visibleEntries();
+        boolean checklist = showChecklist && !companionTab;
+        wheelTabButton.current = !companionTab;
+        companionTabButton.current = companionTab;
         for (int i = 0; i < rows.size(); i++) {
             GoldButton row = rows.get(i);
             int index = page * rowsPerPage + i;
-            row.active = row.visible = !showChecklist && index < entries.size();
+            row.active = row.visible = !checklist && index < visible.size();
             row.current = index == selectedIndex;
             if (row.visible) {
-                row.showEntry(entries.get(index));
+                row.showEntry(visible.get(index));
             }
         }
-        previous.visible = next.visible = !showChecklist && pageCount() > 1;
+        previous.visible = next.visible = !checklist && pageCount() > 1;
         previous.active = previous.visible && page > 0;
         next.active = next.visible && page < pageCount() - 1;
         WheelNetworking.EntryView selected = selectedEntry();
-        decrease.visible = increase.visible = !showChecklist && selected != null;
+        decrease.visible = increase.visible = !checklist && selected != null;
         decrease.active = decrease.visible && selected.active() > 0;
         increase.active = increase.visible && selected.active() < selected.stage();
         checklistPage = Math.min(checklistPage, checklistPageCount() - 1);
-        checklistPrevious.visible = checklistNext.visible = showChecklist && checklistPageCount() > 1;
+        checklistPrevious.visible = checklistNext.visible = checklist && checklistPageCount() > 1;
         checklistPrevious.active = checklistPrevious.visible && checklistPage > 0;
         checklistNext.active = checklistNext.visible && checklistPage < checklistPageCount() - 1;
         int total = DamageCategory.fixedCategories().size();
         checklistToggle.setMessage(showChecklist ? label("checklist.back")
                 : label("checklist.count", total - pendingBranches.size(), total));
         checklistToggle.setTooltip(showChecklist ? null : Tooltip.of(label("checklist.open")));
+        checklistToggle.active = checklistToggle.visible = !companionTab;
+        smaller.visible = larger.visible = companionTab && companionView != null && companionView.unlocked();
+        smaller.active = smaller.visible && companionView.height() > CompanionAdaptation.MIN_HEIGHT;
+        larger.active = larger.visible && companionView.height() < CompanionAdaptation.MAX_HEIGHT;
     }
 
     private void changeChecklistPage(int step) {
@@ -202,9 +271,28 @@ public class WheelScreen extends Screen {
             return;
         }
         PacketByteBuf buf = PacketByteBufs.create();
+        if (companionTab) {
+            if (ClientPlayNetworking.canSend(CompanionAdaptation.STAGE)) {
+                buf.writeByte(companionView.entries().get(selectedIndex).branch().ordinal()).writeByte(target);
+                ClientPlayNetworking.send(CompanionAdaptation.STAGE, buf);
+            }
+            return;
+        }
         buf.writeString(selected.key());
         buf.writeVarInt(target);
         ClientPlayNetworking.send(WheelNetworking.SET_STAGE, buf);
+    }
+
+    private void changeHeight(int step) {
+        if (companionView != null && companionView.unlocked()
+                && ClientPlayNetworking.canSend(CompanionAdaptation.HEIGHT)) {
+            int height = companionView.height() + step;
+            if (CompanionAdaptation.validHeight(height)) {
+                var buf = PacketByteBufs.create();
+                buf.writeByte(height);
+                ClientPlayNetworking.send(CompanionAdaptation.HEIGHT, buf);
+            }
+        }
     }
 
     @Override
@@ -215,12 +303,14 @@ public class WheelScreen extends Screen {
         context.drawBorder(left, top, right - left, bottom - top, LINE);
         context.fill(left + 1, top + 1, right - 1, top + 26, 0xFF252019);
         context.fill(left + 9, top + 25, right - 9, top + 26, GOLD);
-        context.drawCenteredTextWithShadow(textRenderer, title, (left + right) / 2, top + 9, PALE_GOLD);
-
-        if (showChecklist) {
+        if (showChecklist && !companionTab) {
             renderChecklist(context);
         } else {
             renderAdaptations(context);
+        }
+        if (smaller.visible) {
+            Text heightLabel = label("companion.height", Double.toString(companionView.height() / 10.0));
+            context.drawCenteredTextWithShadow(textRenderer, heightLabel, left + 74, bottom - 18, PALE_GOLD);
         }
         super.render(context, mouseX, mouseY, delta);
     }
@@ -228,7 +318,9 @@ public class WheelScreen extends Screen {
     private void renderAdaptations(DrawContext context) {
         context.fill(listX, bodyY, listX + listWidth, bodyBottom, PANEL);
         context.fill(detailX, bodyY, right - 9, bodyBottom, PANEL);
-        context.drawText(textRenderer, label("sources"), listX + 8, bodyY + 8, GOLD, false);
+        boolean noSpace = companionTab && companionView != null && companionView.blocked();
+        context.drawText(textRenderer, label(noSpace ? "companion.no_space" : "sources"), listX + 8, bodyY + 8,
+                noSpace ? FINAL_GOLD : GOLD, false);
         if (pageCount() > 1) {
             context.drawCenteredTextWithShadow(textRenderer, (page + 1) + " / " + pageCount(),
                     listX + listWidth / 2, bodyBottom - 17, MUTED);
@@ -238,7 +330,14 @@ public class WheelScreen extends Screen {
             int centerX = (detailX + right - 9) / 2;
             int centerY = (bodyY + bodyBottom) / 2;
             drawWheel(context, centerX, centerY - 12, 28, 0, -1);
-            context.drawCenteredTextWithShadow(textRenderer, label("empty"), centerX, centerY + 27, MUTED);
+            Text message = !companionTab ? label("empty") : companionView != null ? label("companion.locked")
+                    : ClientPlayNetworking.canSend(CompanionAdaptation.REQUEST) ? label("companion.loading")
+                    : label("companion.unavailable");
+            List<OrderedText> lines = textRenderer.wrapLines(message, right - 23 - detailX);
+            for (int i = 0; i < lines.size(); i++) {
+                context.drawCenteredTextWithShadow(textRenderer, lines.get(i), centerX,
+                        centerY + 27 + i * textRenderer.fontHeight, MUTED);
+            }
         } else {
             renderEntry(context, selected);
         }

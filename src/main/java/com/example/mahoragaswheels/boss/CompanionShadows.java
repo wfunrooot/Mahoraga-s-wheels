@@ -10,9 +10,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToIntFunction;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtList;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
@@ -25,6 +28,7 @@ public final class CompanionShadows extends PersistentState {
     private static final int REQUIRED_STAGE = 3;
     private final Set<UUID> victors = new HashSet<>();
     private final Map<UUID, MahoragaCompanion> active = new HashMap<>();
+    private final Map<UUID, CompanionAdaptation> profiles = new HashMap<>();
     private final Map<UUID, Long> nextToggle = new HashMap<>();
 
     static CompanionShadows get(ServerWorld world) {
@@ -35,6 +39,21 @@ public final class CompanionShadows extends PersistentState {
     static void register() {
         ServerPlayNetworking.registerGlobalReceiver(TOGGLE, (server, player, handler, buffer, sender) ->
                 server.execute(() -> get(player.getServerWorld()).toggle(player)));
+        ServerPlayNetworking.registerGlobalReceiver(CompanionAdaptation.REQUEST, (server, player, handler, buffer, sender) ->
+                server.execute(() -> {
+                    if (WheelManager.findWheel(player) != null) {
+                        get(player.getServerWorld()).sendProfile(player, false);
+                    }
+                }));
+        ServerPlayNetworking.registerGlobalReceiver(CompanionAdaptation.STAGE, (server, player, handler, buffer, sender) -> {
+            int branch = buffer.readUnsignedByte();
+            int stage = buffer.readUnsignedByte();
+            server.execute(() -> get(player.getServerWorld()).changeStage(player, branch, stage));
+        });
+        ServerPlayNetworking.registerGlobalReceiver(CompanionAdaptation.HEIGHT, (server, player, handler, buffer, sender) -> {
+            int height = buffer.readUnsignedByte();
+            server.execute(() -> get(player.getServerWorld()).changeHeight(player, height));
+        });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             CompanionShadows state = get(handler.player.getServerWorld());
             UUID uuid = handler.player.getUuid();
@@ -65,6 +84,56 @@ public final class CompanionShadows extends PersistentState {
 
     void forgetAttacker(UUID uuid) {
         active.values().forEach(companion -> companion.forgetPlayer(uuid));
+    }
+
+    CompanionAdaptation profile(UUID uuid) {
+        return profiles.computeIfAbsent(uuid, ignored -> new CompanionAdaptation());
+    }
+
+    void adaptationChanged(ServerPlayerEntity player) {
+        markDirty();
+        if (player != null && WheelManager.findWheel(player) != null) {
+            sendProfile(player, false);
+        }
+    }
+
+    private boolean mayEditProfile(ServerPlayerEntity player) {
+        return player.isAlive() && !player.isSpectator() && victors.contains(player.getUuid())
+                && WheelManager.findWheel(player) != null;
+    }
+
+    private void changeStage(ServerPlayerEntity player, int branch, int stage) {
+        if (mayEditProfile(player) && CompanionAdaptation.hasBranch(branch)) {
+            profile(player.getUuid()).setActive(branch, stage);
+            adaptationChanged(player);
+        }
+    }
+
+    private void changeHeight(ServerPlayerEntity player, int height) {
+        if (!mayEditProfile(player) || !CompanionAdaptation.validHeight(height)) {
+            return;
+        }
+        UUID uuid = player.getUuid();
+        MahoragaCompanion companion = active.get(uuid);
+        if (companion != null && !companion.isRemoved() && !companion.trySetHeight(height)) {
+            sendProfile(player, true);
+            return;
+        }
+        profile(uuid).setHeight(height);
+        adaptationChanged(player);
+    }
+
+    private void sendProfile(ServerPlayerEntity player, boolean blocked) {
+        if (!ServerPlayNetworking.canSend(player, CompanionAdaptation.SYNC)) {
+            return;
+        }
+        boolean unlocked = victors.contains(player.getUuid());
+        var buf = PacketByteBufs.create();
+        buf.writeBoolean(unlocked).writeBoolean(blocked);
+        if (unlocked) {
+            profile(player.getUuid()).writeView(buf, MahoragasWheels.CONFIG);
+        }
+        ServerPlayNetworking.send(player, CompanionAdaptation.SYNC, buf);
     }
 
     static boolean hasRequiredStages(ToIntFunction<String> stageOf) {
@@ -99,11 +168,15 @@ public final class CompanionShadows extends PersistentState {
             return;
         }
         MahoragaCompanion companion = MahoragaRitual.COMPANION.create(world);
-        if (companion == null || !companion.positionNear(world, player)) {
+        if (companion == null) {
             tell(player, "blocked");
             return;
         }
-        companion.bind(owner);
+        companion.bind(owner, profile(owner));
+        if (!companion.positionNear(world, player)) {
+            tell(player, "blocked");
+            return;
+        }
         if (!world.spawnEntity(companion)) {
             tell(player, "blocked");
             return;
@@ -124,12 +197,27 @@ public final class CompanionShadows extends PersistentState {
     private static CompanionShadows read(NbtCompound nbt) {
         CompanionShadows state = new CompanionShadows();
         state.victors.addAll(RitualBattles.readRoster(nbt, "Victors"));
+        var profiles = nbt.getList("Profiles", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < profiles.size(); i++) {
+            var entry = profiles.getCompound(i);
+            if (entry.containsUuid("Owner")) {
+                state.profiles.put(entry.getUuid("Owner"), CompanionAdaptation.read(entry.getCompound("Data")));
+            }
+        }
         return state;
     }
 
     @Override
     public NbtCompound writeNbt(NbtCompound nbt) {
         nbt.put("Victors", RitualBattles.writeRoster(victors));
+        var savedProfiles = new NbtList();
+        profiles.forEach((uuid, profile) -> {
+            var entry = new NbtCompound();
+            entry.putUuid("Owner", uuid);
+            entry.put("Data", profile.write());
+            savedProfiles.add(entry);
+        });
+        nbt.put("Profiles", savedProfiles);
         return nbt;
     }
 }

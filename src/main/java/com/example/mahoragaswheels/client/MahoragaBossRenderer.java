@@ -1,6 +1,7 @@
 package com.example.mahoragaswheels.client;
 
 import com.example.mahoragaswheels.boss.MahoragaBossEntity;
+import com.example.mahoragaswheels.boss.MahoragaCompanion;
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.MobEntityRenderer;
@@ -22,7 +23,8 @@ final class MahoragaBossRenderer<T extends MobEntity> extends MobEntityRenderer<
 
     @Override
     protected void scale(T entity, MatrixStack matrices, float tickDelta) {
-        matrices.scale(scale, scale, scale);
+        float bodyScale = entity instanceof MahoragaCompanion companion ? scale * companion.bodyScale() : scale;
+        matrices.scale(bodyScale, bodyScale, bodyScale);
     }
 
     @Override
