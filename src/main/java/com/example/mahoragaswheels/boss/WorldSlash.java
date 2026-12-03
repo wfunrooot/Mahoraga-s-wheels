@@ -7,9 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.ToIntFunction;
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.block.BlockState;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.particle.ParticleTypes;
@@ -30,6 +28,8 @@ import net.minecraft.world.RaycastContext;
 public final class WorldSlash {
     public static final Identifier ACTIVATE = new Identifier(MahoragasWheels.MOD_ID, "world_slash");
     static final int COOLDOWN_TICKS = 5 * 60 * 20;
+    static final int WINDUP_TICKS = 10;
+    static final int RECOVERY_TICKS = 12;
     static final double COMPANION_DISTANCE = 12.0;
     private static final double RANGE = 48.0;
     private static final float DAMAGE = 36.0f;
@@ -62,12 +62,17 @@ public final class WorldSlash {
         return Text.translatable("world_slash.mahoragas_wheels." + key, args);
     }
 
-    static void cast(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion, Vec3d look) {
-        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.58), companion.getZ());
+    static Vec3d aim(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion, Vec3d look) {
         Vec3d aim = CompanionBlockThrow.aimPoint(companion, player, world, look, RANGE);
+        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.58), companion.getZ());
+        return aim.squaredDistanceTo(origin) < 1.0e-8 ? origin.add(look.multiply(RANGE)) : aim;
+    }
+
+    static void cast(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion, Vec3d aim) {
+        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.58), companion.getZ());
         Vec3d direction = aim.subtract(origin).normalize();
         if (direction.lengthSquared() < 1.0e-8) {
-            direction = look;
+            direction = player.getRotationVec(1.0f);
         }
         Vec3d side = new Vec3d(-direction.z, 0, direction.x).normalize();
         if (side.lengthSquared() < 1.0e-8) {
@@ -127,30 +132,12 @@ public final class WorldSlash {
             }
             BlockPos pos = hit.getBlockPos();
             if (!canBreak || broken.size() >= BLOCK_LIMIT || broken.contains(pos)
-                    || !breakBlock(world, player, pos)) {
+                    || !MahoragaTerrain.breakBlock(world, player, pos, true)) {
                 return hit.getPos();
             }
             broken.add(pos);
             cursor = hit.getPos();
         }
-    }
-
-    private static boolean breakBlock(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
-        BlockState state = world.getBlockState(pos);
-        float hardness = state.getHardness(world, pos);
-        if (state.hasBlockEntity() || hardness < 0.0f || hardness > 5.0f
-                || !world.canPlayerModifyAt(player, pos)) {
-            return false;
-        }
-        if (!PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(world, player, pos, state, null)) {
-            PlayerBlockBreakEvents.CANCELED.invoker().onBlockBreakCanceled(world, player, pos, state, null);
-            return false;
-        }
-        if (!world.getBlockState(pos).equals(state) || !world.breakBlock(pos, true, player)) {
-            return false;
-        }
-        PlayerBlockBreakEvents.AFTER.invoker().afterBlockBreak(world, player, pos, state, null);
-        return true;
     }
 
     private static void hitLane(ServerWorld world, MahoragaCompanion companion, DamageSource damage,

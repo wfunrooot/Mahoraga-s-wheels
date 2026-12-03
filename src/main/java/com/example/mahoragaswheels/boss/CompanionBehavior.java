@@ -96,7 +96,7 @@ final class CompanionBehavior {
         return entrance != null;
     }
 
-    private static boolean ownerCanWalkTo(ServerWorld world, BlockPos start, Box target) {
+    static boolean ownerCanWalkTo(ServerWorld world, BlockPos start, Box target) {
         return hasPlayerPath(start, target, feet -> walkableForPlayer(world, feet),
                 pos -> fullBlock(world, pos), pos -> climbable(world, pos));
     }

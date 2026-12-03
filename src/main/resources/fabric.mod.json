@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mahoragas_wheels",
-  "version": "1.0.0-alpha.16",
+  "version": "1.0.0-alpha.18",
   "name": "Mahoraga's Wheels",
   "description": "Колесо Махораги: постепенная адаптация к получаемому урону.",
   "authors": [
