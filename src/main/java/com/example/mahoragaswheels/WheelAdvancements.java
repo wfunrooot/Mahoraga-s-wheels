@@ -4,29 +4,32 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.minecraft.advancement.Advancement;
-import net.minecraft.advancement.PlayerAdvancementTracker;
-import net.minecraft.entity.player.PlayerInventory;
-import net.minecraft.item.ItemStack;
+import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.ServerAdvancementLoader;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.util.Identifier;
+import net.minecraft.server.PlayerAdvancements;
+import net.minecraft.server.ServerAdvancementManager;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 
 final class WheelAdvancements {
     private WheelAdvancements() {}
 
     static void register() {
+        eu.pb4.trinkets.api.event.TrinketEquipCallback.EVENT.register((stack, slot, entity) -> {
+            if (stack.is(MahoragasWheels.WHEEL) && entity instanceof ServerPlayer player) syncFromWheel(player, stack);
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            ServerPlayerEntity player = handler.player;
+            ServerPlayer player = handler.player;
             ItemStack equipped = WheelManager.findWheel(player);
             if (equipped != null) {
                 syncFromWheel(player, equipped);
             }
-            PlayerInventory inventory = player.getInventory();
-            for (int slot = 0; slot < inventory.size(); slot++) {
-                ItemStack stack = inventory.getStack(slot);
-                if (stack.isOf(MahoragasWheels.WHEEL)) {
+            Inventory inventory = player.getInventory();
+            for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+                ItemStack stack = inventory.getItem(slot);
+                if (stack.is(MahoragasWheels.WHEEL)) {
                     syncFromWheel(player, stack);
                 }
             }
@@ -34,17 +37,17 @@ final class WheelAdvancements {
     }
 
     /** Reconcile advancements from the highest stages stored on this wheel. */
-    static void syncFromWheel(ServerPlayerEntity player, ItemStack wheel) {
-        MinecraftServer server = player.getServer();
+    static void syncFromWheel(ServerPlayer player, ItemStack wheel) {
+        MinecraftServer server = player.level().getServer();
         if (server == null) {
             return;
         }
-        ServerAdvancementLoader loader = server.getAdvancementLoader();
-        PlayerAdvancementTracker tracker = player.getAdvancementTracker();
+        ServerAdvancementManager loader = server.getAdvancements();
+        PlayerAdvancements tracker = player.getAdvancements();
         awardEligible(WheelData.entries(wheel), path -> {
-            Advancement advancement = loader.get(new Identifier(MahoragasWheels.MOD_ID, path));
+            AdvancementHolder advancement = loader.get(Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, path));
             if (advancement != null) {
-                tracker.grantCriterion(advancement, "wheel");
+                tracker.award(advancement, "wheel");
             }
         });
     }

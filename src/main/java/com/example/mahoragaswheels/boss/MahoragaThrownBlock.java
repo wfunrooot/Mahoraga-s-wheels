@@ -1,29 +1,30 @@
 package com.example.mahoragaswheels.boss;
 
-import net.minecraft.block.Block;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.projectile.thrown.ThrownItemEntity;
-import net.minecraft.item.Item;
-import net.minecraft.item.Items;
-import net.minecraft.particle.BlockStateParticleEffect;
-import net.minecraft.particle.ParticleTypes;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
-public final class MahoragaThrownBlock extends ThrownItemEntity {
+public final class MahoragaThrownBlock extends ThrowableItemProjectile {
     private static final float IMPACT_DAMAGE = 17.0f;
     static final float FLIGHT_GRAVITY = 0.045f;
     private float damage = IMPACT_DAMAGE;
-    private Vec3d commandOrigin;
+    private boolean guardianAttack;
+    private Vec3 commandOrigin;
     private double commandRangeSquared;
 
-    public MahoragaThrownBlock(EntityType<? extends MahoragaThrownBlock> type, World world) {
+    public MahoragaThrownBlock(EntityType<? extends MahoragaThrownBlock> type, Level world) {
         super(type, world);
     }
 
@@ -33,26 +34,33 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     }
 
     @Override
-    protected float getGravity() {
+    protected double getDefaultGravity() {
         return FLIGHT_GRAVITY;
     }
 
-    void setCommandThrow(Vec3d origin, double range, float damage) {
+    void setCommandThrow(Vec3 origin, double range, float damage) {
         commandOrigin = origin;
         commandRangeSquared = range * range;
         this.damage = damage;
     }
 
+    void setGuardianThrow(Vec3 origin, float power) {
+        setCommandThrow(origin, 32, power);
+        guardianAttack = true;
+    }
+
     @Override
-    protected boolean canHit(Entity entity) {
-        if (!super.canHit(entity)) {
+    protected boolean canHitEntity(Entity entity) {
+        if (!super.canHitEntity(entity)) {
             return false;
         }
         Entity thrower = getOwner();
+        if (guardianAttack) return thrower instanceof MahoragaCompanion companion
+                && entity instanceof net.minecraft.world.entity.LivingEntity living && companion.guardTarget(living);
         if (commandOrigin != null && thrower instanceof MahoragaCompanion companion) {
             return companion.canHitCommandThrow(entity);
         }
-        if (!(entity instanceof ServerPlayerEntity player)) {
+        if (!(entity instanceof ServerPlayer player)) {
             return false;
         }
         return (thrower instanceof MahoragaBossEntity boss && boss.isActiveParticipant(player))
@@ -60,25 +68,27 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     }
 
     @Override
-    protected void onEntityHit(EntityHitResult hit) {
-        super.onEntityHit(hit);
-        if (getWorld() instanceof ServerWorld && canHit(hit.getEntity())) {
-            hit.getEntity().damage(getDamageSources().thrown(this, getOwner()), damage);
+    protected void onHitEntity(EntityHitResult hit) {
+        super.onHitEntity(hit);
+        if (level() instanceof ServerLevel && canHitEntity(hit.getEntity())) {
+            var source = guardianAttack && getOwner() instanceof MahoragaCompanion pet
+                    ? damageSources().mobAttack(pet) : damageSources().thrown(this, getOwner());
+            hit.getEntity().hurtOrSimulate(source, damage);
         }
     }
 
     @Override
-    protected void onCollision(HitResult hit) {
-        if (commandOrigin != null && hit.getPos().squaredDistanceTo(commandOrigin) > commandRangeSquared) {
+    protected void onHit(HitResult hit) {
+        if (commandOrigin != null && hit.getLocation().distanceToSqr(commandOrigin) > commandRangeSquared) {
             discard();
             return;
         }
-        super.onCollision(hit);
-        if (getWorld() instanceof ServerWorld world) {
-            var state = Block.getBlockFromItem(getStack().getItem()).getDefaultState();
-            world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, state),
+        super.onHit(hit);
+        if (level() instanceof ServerLevel world) {
+            var state = Block.byItem(getItem().getItem()).defaultBlockState();
+            world.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state),
                     getX(), getY(), getZ(), 16, 0.25, 0.25, 0.25, 0.15);
-            playSound(SoundEvents.BLOCK_STONE_BREAK, 1.0f, 0.65f);
+            playSound(SoundEvents.STONE.breakSound().orElseThrow().value(), 1.0f, 0.65f);
             discard();
         }
     }
@@ -86,8 +96,8 @@ public final class MahoragaThrownBlock extends ThrownItemEntity {
     @Override
     public void tick() {
         super.tick();
-        if (!getWorld().isClient && (age >= 70 || (commandOrigin != null
-                && getPos().squaredDistanceTo(commandOrigin) > commandRangeSquared))) {
+        if (!level().isClientSide() && (tickCount >= 70 || (commandOrigin != null
+                && position().distanceToSqr(commandOrigin) > commandRangeSquared))) {
             discard();
         }
     }

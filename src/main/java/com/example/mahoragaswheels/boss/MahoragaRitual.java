@@ -7,81 +7,89 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
-import net.minecraft.block.Blocks;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.SpawnGroup;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.particle.ParticleTypes;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.Registry;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.Rarity;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Registry;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Difficulty;
-import net.minecraft.world.World;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Rarity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 public final class MahoragaRitual implements ModInitializer {
     private static final double PARTICIPANT_RADIUS = 32.0;
-    public static final Item BROKEN_CROSSBAR = Registry.register(
-            Registries.ITEM, new Identifier(MahoragasWheels.MOD_ID, "broken_dharma_crossbar"),
-            new Item(new Item.Settings().rarity(Rarity.RARE).fireproof()));
+    public static final Item BROKEN_CROSSBAR = MahoragasWheels.registerItem(
+            "broken_dharma_crossbar", Item::new, new Item.Properties().rarity(Rarity.RARE).fireResistant());
+
+    static final net.minecraft.server.level.TicketType PURSUIT_TICKET = ticket("pursuit");
+    static final net.minecraft.server.level.TicketType FOLLOW_TICKET = ticket("companion_flight");
+
+    private static net.minecraft.server.level.TicketType ticket(String name) {
+        return Registry.register(BuiltInRegistries.TICKET_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, name),
+                new net.minecraft.server.level.TicketType(40, net.minecraft.server.level.TicketType.FLAG_LOADING
+                        | net.minecraft.server.level.TicketType.FLAG_SIMULATION));
+    }
 
     public static final EntityType<MahoragaBossEntity> BOSS = Registry.register(
-            Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_boss"),
-            EntityType.Builder.<MahoragaBossEntity>create(MahoragaBossEntity::new, SpawnGroup.MONSTER)
-                    .setDimensions(1.3f, 3.5f).maxTrackingRange(10)
-                    .build(MahoragasWheels.MOD_ID + ":mahoraga_boss"));
+            BuiltInRegistries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_boss"),
+            EntityType.Builder.<MahoragaBossEntity>of(MahoragaBossEntity::new, MobCategory.MONSTER)
+                    .sized(1.3f, 3.5f).clientTrackingRange(10)
+                    .build(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_boss"))));
     public static final EntityType<MahoragaThrownBlock> THROWN_BLOCK = Registry.register(
-            Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_thrown_block"),
-            EntityType.Builder.<MahoragaThrownBlock>create(MahoragaThrownBlock::new, SpawnGroup.MISC)
-                    .setDimensions(0.65f, 0.65f).maxTrackingRange(8).trackingTickInterval(1).disableSaving()
-                    .build(MahoragasWheels.MOD_ID + ":mahoraga_thrown_block"));
+            BuiltInRegistries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_thrown_block"),
+            EntityType.Builder.<MahoragaThrownBlock>of(MahoragaThrownBlock::new, MobCategory.MISC)
+                    .sized(0.65f, 0.65f).clientTrackingRange(8).updateInterval(1).noSave()
+                    .build(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_thrown_block"))));
     public static final EntityType<MahoragaCompanion> COMPANION = Registry.register(
-            Registries.ENTITY_TYPE, new Identifier(MahoragasWheels.MOD_ID, "mahoraga_companion"),
-            EntityType.Builder.<MahoragaCompanion>create(MahoragaCompanion::new, SpawnGroup.CREATURE)
-                    .setDimensions(1.05f, 2.5f).maxTrackingRange(8).disableSaving()
-                    .build(MahoragasWheels.MOD_ID + ":mahoraga_companion"));
+            BuiltInRegistries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_companion"),
+            EntityType.Builder.<MahoragaCompanion>of(MahoragaCompanion::new, MobCategory.CREATURE)
+                    .sized(1.05f, 2.5f).clientTrackingRange(8).noSave()
+                    .build(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "mahoraga_companion"))));
 
     @Override
     public void onInitialize() {
         FabricDefaultAttributeRegistry.register(BOSS, MahoragaBossEntity.createAttributes());
         FabricDefaultAttributeRegistry.register(COMPANION, MahoragaCompanion.createAttributes());
         CompanionShadows.register();
-        ServerTickEvents.END_WORLD_TICK.register(world -> RitualBattles.get(world).tick(world));
+        ServerTickEvents.END_LEVEL_TICK.register(world -> RitualBattles.get(world).tick(world));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (entity instanceof ServerPlayerEntity player) {
-                ServerWorld world = player.getServerWorld();
+            if (entity instanceof ServerPlayer player) {
+                ServerLevel world = player.level();
                 RitualBattles.get(world).onPlayerDeath(world, player, source);
-                CompanionShadows.get(world).forgetAttacker(player.getUuid());
+                CompanionShadows.get(world).forgetAttacker(player.getUUID());
             }
         });
         UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
-            ItemStack stack = player.getStackInHand(hand);
+            ItemStack stack = player.getItemInHand(hand);
             BlockPos center = hit.getBlockPos();
-            if (player.isSpectator() || !player.isSneaking() || !stack.isOf(Items.AMETHYST_SHARD)
-                    || !world.getBlockState(center).isOf(Blocks.CHISELED_DEEPSLATE)) {
-                return ActionResult.PASS;
+            if (player.isSpectator() || !player.isShiftKeyDown() || !stack.is(Items.AMETHYST_SHARD)
+                    || !world.getBlockState(center).is(Blocks.CHISELED_DEEPSLATE)) {
+                return InteractionResult.PASS;
             }
-            if (world instanceof ServerWorld serverWorld && player instanceof ServerPlayerEntity serverPlayer) {
+            if (world instanceof ServerLevel serverWorld && player instanceof ServerPlayer serverPlayer) {
                 summon(serverWorld, serverPlayer, center, stack);
             }
-            return ActionResult.SUCCESS;
+            return InteractionResult.SUCCESS;
         });
     }
 
-    private static void summon(ServerWorld world, ServerPlayerEntity player, BlockPos center, ItemStack catalyst) {
-        if (!world.canPlayerModifyAt(player, center)) {
+    private static void summon(ServerLevel world, ServerPlayer player, BlockPos center, ItemStack catalyst) {
+        if (!world.mayInteract(player, center)) {
             tell(player, "protected");
             return;
         }
@@ -99,45 +107,52 @@ public final class MahoragaRitual implements ModInitializer {
             tell(player, "active");
             return;
         }
-        Vec3d altarCenter = Vec3d.ofCenter(center);
-        List<ServerPlayerEntity> participants = world.getPlayers(candidate -> candidate.isAlive()
+        long remaining = battles.remaining(center, world.getGameTime());
+        if (remaining > 0) {
+            long seconds = (remaining + 19) / 20;
+            player.sendOverlayMessage(Component.translatable("ritual.mahoragas_wheels.cooldown", seconds / 60, seconds % 60));
+            return;
+        }
+        Vec3 altarCenter = Vec3.atCenterOf(center);
+        List<ServerPlayer> participants = world.getPlayers(candidate -> candidate.isAlive()
                 && !candidate.isCreative() && !candidate.isSpectator()
-                && candidate.squaredDistanceTo(altarCenter) <= PARTICIPANT_RADIUS * PARTICIPANT_RADIUS);
+                && candidate.distanceToSqr(altarCenter) <= PARTICIPANT_RADIUS * PARTICIPANT_RADIUS);
         if (participants.isEmpty()) {
             tell(player, "no_participants");
             return;
         }
-        MahoragaBossEntity boss = BOSS.create(world);
+        MahoragaBossEntity boss = BOSS.create(world, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
         if (boss == null) {
             tell(player, "blocked");
             return;
         }
-        Vec3d spawn = positionBoss(world, boss, center, player.getHorizontalFacing());
+        Vec3 spawn = positionBoss(world, boss, center, player.getDirection());
         if (spawn == null) {
             tell(player, "blocked");
             return;
         }
         boss.beginBattle(center, participants);
-        if (!world.spawnEntity(boss)) {
+        if (!world.addFreshEntity(boss)) {
             tell(player, "blocked");
             return;
         }
-        battles.start(center, boss.getUuid(), boss.getChunkPos(), boss.remainingParticipants());
-        if (!player.getAbilities().creativeMode) {
-            catalyst.decrement(1);
+        battles.recordSummon(center, world.getGameTime());
+        battles.start(center, boss.getUUID(), boss.chunkPosition(), boss.remainingParticipants());
+        if (!player.getAbilities().instabuild) {
+            catalyst.shrink(1);
         }
-        world.spawnParticles(ParticleTypes.SOUL, spawn.x, spawn.y + 0.7, spawn.z, 42, 0.65, 0.7, 0.65, 0.06);
-        world.playSound(null, center, SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundCategory.HOSTILE, 1.5f, 0.7f);
+        world.sendParticles(ParticleTypes.SOUL, spawn.x, spawn.y + 0.7, spawn.z, 42, 0.65, 0.7, 0.65, 0.06);
+        world.playSound(null, center, SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.HOSTILE, 1.5f, 0.7f);
         tell(player, "success");
     }
 
-    private static Vec3d positionBoss(ServerWorld world, MahoragaBossEntity boss, BlockPos center, Direction facing) {
+    private static Vec3 positionBoss(ServerLevel world, MahoragaBossEntity boss, BlockPos center, Direction facing) {
         Direction side = facing;
-        for (int i = 0; i < 4; i++, side = side.rotateYClockwise()) {
-            BlockPos floor = center.offset(side, 3);
-            Vec3d spawn = trySpawnPosition(world, boss, floor, side);
+        for (int i = 0; i < 4; i++, side = side.getClockWise()) {
+            BlockPos floor = center.relative(side, 3);
+            Vec3 spawn = trySpawnPosition(world, boss, floor, side);
             if (spawn == null) {
-                spawn = trySpawnPosition(world, boss, floor.down(), side);
+                spawn = trySpawnPosition(world, boss, floor.below(), side);
             }
             if (spawn != null) {
                 return spawn;
@@ -146,29 +161,29 @@ public final class MahoragaRitual implements ModInitializer {
         return null;
     }
 
-    private static Vec3d trySpawnPosition(ServerWorld world, MahoragaBossEntity boss, BlockPos floor, Direction side) {
-        if (!world.isInBuildLimit(floor.up(4)) || !world.getWorldBorder().contains(floor)
-                || !world.getBlockState(floor).isSideSolidFullSquare(world, floor, Direction.UP)) {
+    private static Vec3 trySpawnPosition(ServerLevel world, MahoragaBossEntity boss, BlockPos floor, Direction side) {
+        if (!world.isInWorldBounds(floor.above(4)) || !world.getWorldBorder().isWithinBounds(floor)
+                || !world.getBlockState(floor).isFaceSturdy(world, floor, Direction.UP)) {
             return null;
         }
-        Vec3d spawn = Vec3d.ofBottomCenter(floor.up());
-        boss.refreshPositionAndAngles(spawn.x, spawn.y, spawn.z, side.getOpposite().asRotation(), 0.0f);
-        return world.isSpaceEmpty(boss) && world.getOtherEntities(boss, boss.getBoundingBox(),
-                entity -> entity.isAlive() && entity.isCollidable()).isEmpty() ? spawn : null;
+        Vec3 spawn = Vec3.atBottomCenterOf(floor.above());
+        boss.snapTo(spawn.x, spawn.y, spawn.z, side.getOpposite().toYRot(), 0.0f);
+        return world.noCollision(boss) && world.getEntities(boss, boss.getBoundingBox(),
+                entity -> entity.isAlive() && entity.canBeCollidedWith(boss)).isEmpty() ? spawn : null;
     }
 
-    private static boolean matchesAltar(World world, BlockPos center) {
+    private static boolean matchesAltar(Level world, BlockPos center) {
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
-                BlockPos base = center.add(dx, 0, dz);
-                if (!world.getBlockState(base).isOf(Blocks.DEEPSLATE_BRICKS)) {
+                BlockPos base = center.offset(dx, 0, dz);
+                if (!world.getBlockState(base).is(Blocks.DEEPSLATE_BRICKS)) {
                     return false;
                 }
-                if (dx != 0 && dz != 0 && (!world.getBlockState(base.up()).isOf(Blocks.POLISHED_DEEPSLATE_WALL)
-                        || !world.getBlockState(base.up(2)).isOf(Blocks.POLISHED_DEEPSLATE_WALL))) {
+                if (dx != 0 && dz != 0 && (!world.getBlockState(base.above()).is(Blocks.POLISHED_DEEPSLATE_WALL)
+                        || !world.getBlockState(base.above(2)).is(Blocks.POLISHED_DEEPSLATE_WALL))) {
                     return false;
                 }
             }
@@ -176,7 +191,7 @@ public final class MahoragaRitual implements ModInitializer {
         return true;
     }
 
-    private static void tell(PlayerEntity player, String key) {
-        player.sendMessage(Text.translatable("ritual.mahoragas_wheels." + key), true);
+    private static void tell(Player player, String key) {
+        player.sendOverlayMessage(Component.translatable("ritual.mahoragas_wheels." + key));
     }
 }

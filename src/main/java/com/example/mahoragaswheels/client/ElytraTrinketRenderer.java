@@ -1,49 +1,41 @@
 package com.example.mahoragaswheels.client;
 
-import dev.emi.trinkets.api.SlotReference;
-import dev.emi.trinkets.api.client.TrinketRenderer;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.OverlayTexture;
-import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.entity.model.ElytraEntityModel;
-import net.minecraft.client.render.entity.model.EntityModel;
-import net.minecraft.client.render.entity.model.EntityModelLayers;
-import net.minecraft.client.render.item.ItemRenderer;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.util.Identifier;
+import com.mojang.blaze3d.vertex.PoseStack;
+import eu.pb4.trinkets.api.TrinketSlotAccess;
+import eu.pb4.trinkets.api.client.TrinketRenderer;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.object.equipment.ElytraModel;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.layers.EquipmentLayerRenderer;
+import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.resources.model.EquipmentClientInfo;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
-/** Рисует элитры из слота Trinkets так же, как игра рисует элитры на груди. */
-public class ElytraTrinketRenderer implements TrinketRenderer {
-    private static final Identifier TEXTURE = new Identifier("textures/entity/elytra.png");
-    private ElytraEntityModel<LivingEntity> elytraModel;
+public final class ElytraTrinketRenderer implements TrinketRenderer {
+    private final ElytraModel wings;
+    private final EquipmentLayerRenderer equipment;
 
-    @SuppressWarnings("unchecked")
+    ElytraTrinketRenderer(EntityRendererProvider.Context context) {
+        wings = new ElytraModel(context.bakeLayer(ModelLayers.ELYTRA));
+        equipment = context.getEquipmentRenderer();
+    }
+
     @Override
-    public void render(ItemStack stack, SlotReference slotReference, EntityModel<? extends LivingEntity> contextModel,
-                       MatrixStack matrices, VertexConsumerProvider vertexConsumers, int light, LivingEntity entity,
-                       float limbAngle, float limbDistance, float tickDelta, float animationProgress,
-                       float headYaw, float headPitch) {
-        // Если на груди тоже элитры, их рисует сама игра, второй пары не нужно
-        if (entity.isInvisible() || entity.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA)) {
-            return;
-        }
-        if (elytraModel == null) {
-            elytraModel = new ElytraEntityModel<>(
-                    MinecraftClient.getInstance().getEntityModelLoader().getModelPart(EntityModelLayers.ELYTRA));
-        }
-        matrices.push();
-        matrices.translate(0.0F, 0.0F, 0.125F);
-        ((EntityModel<LivingEntity>) contextModel).copyStateTo(elytraModel);
-        elytraModel.setAngles(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
-        VertexConsumer consumer = ItemRenderer.getArmorGlintConsumer(vertexConsumers,
-                RenderLayer.getArmorCutoutNoCull(TEXTURE), false, stack.hasGlint());
-        elytraModel.render(matrices, consumer, light, OverlayTexture.DEFAULT_UV, 1.0F, 1.0F, 1.0F, 1.0F);
-        matrices.pop();
+    public void submit(ItemStack stack, TrinketSlotAccess slot, EntityModel<? extends LivingEntityRenderState> model,
+                       PoseStack poses, SubmitNodeCollector collector, int light, LivingEntityRenderState state,
+                       float yaw, float pitch) {
+        if (!(state instanceof HumanoidRenderState wearer) || state.isInvisible || wearer.chestEquipment.is(Items.ELYTRA)) return;
+        var component = stack.get(DataComponents.EQUIPPABLE);
+        if (component == null || component.assetId().isEmpty()) return;
+        poses.pushPose();
+        poses.translate(0, 0, 0.125f);
+        equipment.renderLayers(EquipmentClientInfo.LayerType.WINGS, component.assetId().get(), wings, wearer,
+                stack, poses, collector, light, state.outlineColor);
+        poses.popPose();
     }
 }

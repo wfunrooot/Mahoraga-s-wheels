@@ -1,47 +1,47 @@
 package com.example.mahoragaswheels.client;
 
+import com.example.mahoragaswheels.WheelPacket;
 import com.example.mahoragaswheels.boss.MahoragaRitual;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.example.mahoragaswheels.boss.CompanionShadows;
-import com.example.mahoragaswheels.boss.WorldSlash;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
-import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
-import net.minecraft.client.render.entity.FlyingItemEntityRenderer;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import org.lwjgl.glfw.GLFW;
+import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 
 public final class MahoragaBossClient implements ClientModInitializer {
+    private static <T extends net.minecraft.world.entity.Entity> void registerRenderer(
+            net.minecraft.world.entity.EntityType<T> type, net.minecraft.client.renderer.entity.EntityRendererProvider<T> provider) {
+        var key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        net.minecraft.core.Registry.register(net.minecraft.client.core.registries.BuiltInClientRegistries.ENTITY_RENDERER, key, provider);
+    }
+
     @Override
     public void onInitializeClient() {
         CompanionBlockThrowClient.register();
-        EntityRendererRegistry.register(MahoragaRitual.BOSS, context -> new MahoragaBossRenderer<>(context, 1.75f));
-        EntityRendererRegistry.register(MahoragaRitual.COMPANION,
-                context -> new MahoragaBossRenderer<>(context, 1.33f));
-        EntityRendererRegistry.register(MahoragaRitual.THROWN_BLOCK,
-                context -> new FlyingItemEntityRenderer<>(context, 1.85f, false));
+        ModelLayerRegistry.registerModelLayer(MahoragaModel.LAYER, MahoragaModel::modelData);
+        registerRenderer(MahoragaRitual.BOSS, context -> new MahoragaBossRenderer<>(context, 1.40f));
+        registerRenderer(MahoragaRitual.COMPANION,
+                context -> new MahoragaBossRenderer<>(context, 1.0f));
+        registerRenderer(MahoragaRitual.THROWN_BLOCK,
+                context -> new ThrownItemRenderer<>(context, 1.85f, false));
 
-        KeyBinding toggle = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.mahoragas_wheels.companion", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H,
-                "key.categories.mahoragas_wheels"));
-        KeyBinding worldSlash = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.mahoragas_wheels.world_slash", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J,
-                "key.categories.mahoragas_wheels"));
+        KeyMapping toggle = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.mahoragas_wheels.companion",  InputConstants.KEY_H,
+                MahoragasWheelsClient.CATEGORY));
+        KeyMapping worldSlash = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.mahoragas_wheels.world_slash",  InputConstants.KEY_J,
+                MahoragasWheelsClient.CATEGORY));
+        WorldSlashClient.register(worldSlash);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (toggle.wasPressed() && client.player != null && client.currentScreen == null
+            if (toggle.consumeClick() && client.player != null && client.gui.screen() == null
                     && ClientPlayNetworking.canSend(CompanionShadows.TOGGLE)) {
-                ClientPlayNetworking.send(CompanionShadows.TOGGLE, PacketByteBufs.create());
+                ClientPlayNetworking.send(WheelPacket.finish(CompanionShadows.TOGGLE, WheelPacket.buffer()));
             }
-            if (worldSlash.wasPressed() && client.player != null && client.currentScreen == null
-                    && ClientPlayNetworking.canSend(WorldSlash.ACTIVATE)) {
-                var buffer = PacketByteBufs.create();
-                buffer.writeFloat(client.player.getPitch());
-                buffer.writeFloat(client.player.getYaw());
-                ClientPlayNetworking.send(WorldSlash.ACTIVATE, buffer);
-            }
+
         });
     }
 }

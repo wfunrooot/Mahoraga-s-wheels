@@ -1,34 +1,32 @@
 package com.example.mahoragaswheels.boss;
 
-import com.example.mahoragaswheels.MahoragasWheels;
+import com.example.mahoragaswheels.WheelPacket;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
-import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.entity.projectile.ProjectileUtil;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Text;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.GameRules;
-import net.minecraft.world.RaycastContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 public final class CompanionBlockThrow {
-    public static final Identifier ACTION = new Identifier(MahoragasWheels.MOD_ID, "companion_throw_action");
-    public static final Identifier SYNC = new Identifier(MahoragasWheels.MOD_ID, "companion_throw_sync");
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> ACTION = WheelPacket.channel("companion_throw_action", false);
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> SYNC = WheelPacket.channel("companion_throw_sync", true);
     public static final int MAX_BLOCKS = 5;
     public static final int CHARGE_TICKS = 30;
     public static final double SELECT_REACH = 6.0;
@@ -48,7 +46,10 @@ public final class CompanionBlockThrow {
     private long chargeStart;
 
     static void register() {
-        ServerPlayNetworking.registerGlobalReceiver(ACTION, (server, player, handler, buffer, sender) -> {
+        ServerPlayNetworking.registerGlobalReceiver(ACTION, (payload, context) -> {
+            var server = context.server();
+            var player = context.player();
+            var buffer = payload.reader();
             if (buffer.readableBytes() < 1 + Integer.BYTES) {
                 return;
             }
@@ -64,24 +65,24 @@ public final class CompanionBlockThrow {
                 return;
             }
             BlockPos pos = action == Action.PICK ? buffer.readBlockPos() : null;
-            Vec3d look = null;
+            Vec3 look = null;
             if (action == Action.RELEASE) {
                 float pitch = buffer.readFloat();
                 float yaw = buffer.readFloat();
                 if (!Float.isFinite(pitch) || !Float.isFinite(yaw) || Math.abs(pitch) > 90.0f) {
                     return;
                 }
-                look = Vec3d.fromPolar(pitch, MathHelper.wrapDegrees(yaw));
+                look = Vec3.directionFromRotation(pitch, Mth.wrapDegrees(yaw));
             }
-            Vec3d releaseLook = look;
-            server.execute(() -> CompanionShadows.get(player.getServerWorld())
+            Vec3 releaseLook = look;
+            server.execute(() -> CompanionShadows.get(player.level())
                     .useBlockThrow(player, action, selectionId, pos, releaseLook));
         });
     }
 
-    void handle(MahoragaCompanion companion, ServerPlayerEntity player, Action action, int id, BlockPos pos, Vec3d look) {
-        ServerWorld world = player.getServerWorld();
-        long now = world.getTime();
+    void handle(MahoragaCompanion companion, ServerPlayer player, Action action, int id, BlockPos pos, Vec3 look) {
+        ServerLevel world = player.level();
+        long now = world.getGameTime();
         if (action == Action.BEGIN) {
             selectionId = id;
         } else if (id != selectionId) {
@@ -91,7 +92,7 @@ public final class CompanionBlockThrow {
             reset(player);
             return;
         }
-        if (!world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
+        if (!world.getGameRules().get(GameRules.MOB_GRIEFING)) {
             tell(player, "disabled");
             reset(player);
             return;
@@ -141,47 +142,47 @@ public final class CompanionBlockThrow {
         }
     }
 
-    void expire(ServerPlayerEntity player, long now) {
+    void expire(ServerPlayer player, long now) {
         if (phase != Action.CANCEL && now >= expires) {
             reset(player);
         }
     }
 
-    void reset(ServerPlayerEntity player) {
+    void reset(ServerPlayer player) {
         blocks.clear();
         phase = Action.CANCEL;
         sync(player, selectionId, true, List.of());
     }
 
-    void cancelIfActive(ServerPlayerEntity player) {
+    void cancelIfActive(ServerPlayer player) {
         if (phase != Action.CANCEL) {
             reset(player);
         }
     }
 
-    static void sync(ServerPlayerEntity player, int selectionId, boolean reset, Collection<BlockPos> blocks) {
+    static void sync(ServerPlayer player, int selectionId, boolean reset, Collection<BlockPos> blocks) {
         if (player == null || !ServerPlayNetworking.canSend(player, SYNC)) {
             return;
         }
-        var buf = PacketByteBufs.create();
+        var buf = WheelPacket.buffer();
         buf.writeInt(selectionId);
         buf.writeBoolean(reset);
         buf.writeByte(blocks.size());
         blocks.forEach(buf::writeBlockPos);
-        ServerPlayNetworking.send(player, SYNC, buf);
+        ServerPlayNetworking.send(player, WheelPacket.finish(SYNC, buf));
     }
 
-    static void tell(ServerPlayerEntity player, String message) {
-        player.sendMessage(Text.translatable("throw.mahoragas_wheels." + message), true);
+    static void tell(ServerPlayer player, String message) {
+        player.sendOverlayMessage(Component.translatable("throw.mahoragas_wheels." + message));
     }
 
-    private void pick(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world, BlockPos pos) {
-        Vec3d center = Vec3d.ofCenter(pos);
-        if (player.getEyePos().squaredDistanceTo(center) > (SELECT_REACH + 0.5) * (SELECT_REACH + 0.5)) {
+    private void pick(MahoragaCompanion companion, ServerPlayer player, ServerLevel world, BlockPos pos) {
+        Vec3 center = Vec3.atCenterOf(pos);
+        if (player.getEyePosition().distanceToSqr(center) > (SELECT_REACH + 0.5) * (SELECT_REACH + 0.5)) {
             return;
         }
-        var hit = world.raycast(new RaycastContext(player.getEyePos(), center,
-                RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, player));
+        var hit = world.clip(new ClipContext(player.getEyePosition(), center,
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) {
             return;
         }
@@ -193,9 +194,9 @@ public final class CompanionBlockThrow {
             tell(player, "full");
             return;
         }
-        if (companion.squaredDistanceTo(center) > COMPANION_REACH * COMPANION_REACH
-                || !world.isInBuildLimit(pos) || !world.getWorldBorder().contains(pos)
-                || !world.canPlayerModifyAt(player, pos)) {
+        if (companion.distanceToSqr(center) > COMPANION_REACH * COMPANION_REACH
+                || !world.isInWorldBounds(pos) || !world.getWorldBorder().isWithinBounds(pos)
+                || !world.mayInteract(player, pos)) {
             tell(player, "unreachable");
             return;
         }
@@ -204,36 +205,36 @@ public final class CompanionBlockThrow {
             tell(player, "unsuitable");
             return;
         }
-        blocks.put(pos.toImmutable(), state);
+        blocks.put(pos.immutable(), state);
         sync(player, selectionId, false, blocks.keySet());
     }
 
-    private static boolean isThrowable(ServerWorld world, BlockPos pos, BlockState state) {
-        float hardness = state.getHardness(world, pos);
-        return state.isFullCube(world, pos) && hardness >= 0.0f && hardness <= 5.0f
+    private static boolean isThrowable(ServerLevel world, BlockPos pos, BlockState state) {
+        float hardness = state.getDestroySpeed(world, pos);
+        return state.isCollisionShapeFullBlock(world, pos) && hardness >= 0.0f && hardness <= 5.0f
                 && !state.hasBlockEntity() && state.getBlock().asItem() != Items.AIR;
     }
 
-    private void release(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
-                         float strength, Vec3d look) {
+    private void release(MahoragaCompanion companion, ServerPlayer player, ServerLevel world,
+                         float strength, Vec3 look) {
         double range = throwRange(strength);
         float speed = throwSpeed(strength);
         float damage = throwDamage(strength);
-        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.60), companion.getZ());
-        Vec3d aim = aimPoint(companion, player, world, look, range);
-        Vec3d towardsAim = aim.subtract(origin);
-        if (towardsAim.lengthSquared() < 1.0e-8) {
-            towardsAim = look.multiply(range);
+        Vec3 origin = new Vec3(companion.getX(), companion.getY(0.60), companion.getZ());
+        Vec3 aim = aimPoint(companion, player, world, look, range);
+        Vec3 towardsAim = aim.subtract(origin);
+        if (towardsAim.lengthSqr() < 1.0e-8) {
+            towardsAim = look.scale(range);
         }
-        Vec3d launch = launchVelocity(towardsAim, speed);
+        Vec3 launch = launchVelocity(towardsAim, speed);
         int launched = 0;
         for (var entry : blocks.entrySet()) {
             BlockPos pos = entry.getKey();
-            Vec3d center = Vec3d.ofCenter(pos);
-            if (player.squaredDistanceTo(center) > RELEASE_REACH * RELEASE_REACH
-                    || companion.squaredDistanceTo(center) > COMPANION_REACH * COMPANION_REACH
-                    || !world.isInBuildLimit(pos) || !world.getWorldBorder().contains(pos)
-                    || !world.canPlayerModifyAt(player, pos)) {
+            Vec3 center = Vec3.atCenterOf(pos);
+            if (player.distanceToSqr(center) > RELEASE_REACH * RELEASE_REACH
+                    || companion.distanceToSqr(center) > COMPANION_REACH * COMPANION_REACH
+                    || !world.isInWorldBounds(pos) || !world.getWorldBorder().isWithinBounds(pos)
+                    || !world.mayInteract(player, pos)) {
                 continue;
             }
             BlockState state = world.getBlockState(pos);
@@ -247,50 +248,51 @@ public final class CompanionBlockThrow {
             if (!world.getBlockState(pos).equals(state)) {
                 continue;
             }
-            MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world);
-            if (projectile == null || !world.breakBlock(pos, false, player)) {
+            MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
+            if (projectile == null || !world.destroyBlock(pos, false, player)) {
                 continue;
             }
             PlayerBlockBreakEvents.AFTER.invoker().afterBlockBreak(world, player, pos, state, null);
             ItemStack item = new ItemStack(state.getBlock());
             projectile.setOwner(companion);
             projectile.setItem(item);
-            projectile.setPosition(origin);
+            projectile.setPos(origin);
             projectile.setCommandThrow(origin, range, damage);
-            projectile.setVelocity(launch.x, launch.y, launch.z, speed, 0.0f);
-            if (world.spawnEntity(projectile)) {
+            projectile.shoot(launch.x, launch.y, launch.z, speed, 0.0f);
+            if (world.addFreshEntity(projectile)) {
                 launched++;
             } else {
-                Block.dropStack(world, pos, item);
+                Block.popResource(world, pos, item);
             }
         }
         if (launched == 0) {
             tell(player, "lost_selection");
         } else {
-            companion.getLookControl().lookAt(aim.x, aim.y, aim.z, 65.0f, 50.0f);
-            companion.swingHand(Hand.MAIN_HAND);
-            companion.playSound(SoundEvents.ENTITY_SNOWBALL_THROW, 1.1f, 0.8f - strength * 0.2f);
+            companion.getLookControl().setLookAt(aim.x, aim.y, aim.z, 65.0f, 50.0f);
+            companion.gesture(MahoragaBossEntity.Motion.THROW, 8);
+            companion.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT);
+            companion.playSound(SoundEvents.SNOWBALL_THROW, 1.1f, 0.8f - strength * 0.2f);
         }
     }
 
-    static Vec3d aimPoint(MahoragaCompanion companion, ServerPlayerEntity player, ServerWorld world,
-                          Vec3d look, double range) {
-        Vec3d eye = player.getEyePos();
-        Vec3d travel = look.multiply(range);
-        Vec3d blockAim = world.raycast(new RaycastContext(eye, eye.add(travel), RaycastContext.ShapeType.COLLIDER,
-                RaycastContext.FluidHandling.NONE, player)).getPos();
-        var entityAim = ProjectileUtil.raycast(player, eye, blockAim, player.getBoundingBox().stretch(travel).expand(1.0),
-                companion::canHitCommandThrow, eye.squaredDistanceTo(blockAim));
-        return entityAim == null ? blockAim : entityAim.getPos();
+    static Vec3 aimPoint(MahoragaCompanion companion, ServerPlayer player, ServerLevel world,
+                          Vec3 look, double range) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 travel = look.scale(range);
+        Vec3 blockAim = world.clip(new ClipContext(eye, eye.add(travel), ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player)).getLocation();
+        var entityAim = ProjectileUtil.getEntityHitResult(player, eye, blockAim, player.getBoundingBox().expandTowards(travel).inflate(1.0),
+                companion::canHitCommandThrow, eye.distanceToSqr(blockAim));
+        return entityAim == null ? blockAim : entityAim.getLocation();
     }
 
-    private static Vec3d launchVelocity(Vec3d displacement, float speed) {
+    private static Vec3 launchVelocity(Vec3 displacement, float speed) {
         double speedSquared = (double) speed * speed;
-        Vec3d closest = displacement;
+        Vec3 closest = displacement;
         double leastRequired = Double.POSITIVE_INFINITY;
         for (int tick = 1; tick <= 70; tick++) {
-            Vec3d required = velocityForArrival(displacement, tick);
-            double requiredSpeed = required.lengthSquared();
+            Vec3 required = velocityForArrival(displacement, tick);
+            double requiredSpeed = required.lengthSqr();
             if (requiredSpeed < leastRequired) {
                 leastRequired = requiredSpeed;
                 closest = required;
@@ -300,7 +302,7 @@ public final class CompanionBlockThrow {
                 double upper = tick;
                 for (int step = 0; step < 16; step++) {
                     double time = (lower + upper) * 0.5;
-                    if (velocityForArrival(displacement, time).lengthSquared() > speedSquared) {
+                    if (velocityForArrival(displacement, time).lengthSqr() > speedSquared) {
                         lower = time;
                     } else {
                         upper = time;
@@ -312,7 +314,7 @@ public final class CompanionBlockThrow {
         return closest;
     }
 
-    private static Vec3d velocityForArrival(Vec3d displacement, double time) {
+    private static Vec3 velocityForArrival(Vec3 displacement, double time) {
         // ThrownEntity advances by its current velocity before applying drag and gravity.
         int ticks = (int) time;
         double partialTick = time - ticks;
@@ -320,22 +322,22 @@ public final class CompanionBlockThrow {
         double travel = (1.0 - drag) / (1.0 - AIR_DRAG);
         double fall = MahoragaThrownBlock.FLIGHT_GRAVITY
                 * ((ticks - travel) / (1.0 - AIR_DRAG) + partialTick * travel);
-        return displacement.add(0, fall, 0).multiply(1.0 / (travel + partialTick * drag));
+        return displacement.add(0, fall, 0).scale(1.0 / (travel + partialTick * drag));
     }
 
     private static float chargeFraction(long elapsed) {
-        return MathHelper.clamp(elapsed / (float) CHARGE_TICKS, 0.0f, 1.0f);
+        return Math.clamp(elapsed / (float) CHARGE_TICKS, 0.0f, 1.0f);
     }
 
     private static double throwRange(float strength) {
-        return MathHelper.lerp(strength, 12.0, 42.0);
+        return Mth.lerp(strength, 12.0, 42.0);
     }
 
     private static float throwSpeed(float strength) {
-        return MathHelper.lerp(strength, 0.85f, 2.35f);
+        return Mth.lerp(strength, 0.85f, 2.35f);
     }
 
     private static float throwDamage(float strength) {
-        return MathHelper.lerp(strength, 5.0f, 18.0f);
+        return Mth.lerp(strength, 5.0f, 18.0f);
     }
 }

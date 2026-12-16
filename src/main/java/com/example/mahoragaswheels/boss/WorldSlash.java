@@ -1,55 +1,46 @@
 package com.example.mahoragaswheels.boss;
 
+import com.example.mahoragaswheels.WheelPacket;
 import com.example.mahoragaswheels.DamageCategory;
-import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import java.util.function.ToIntFunction;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.particle.ParticleTypes;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Text;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.GameRules;
-import net.minecraft.world.RaycastContext;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.phys.Vec3;
 
 public final class WorldSlash {
-    public static final Identifier ACTIVATE = new Identifier(MahoragasWheels.MOD_ID, "world_slash");
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> ACTIVATE = WheelPacket.channel("world_slash", false);
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> PREVIEW = WheelPacket.channel("world_slash_preview", true);
+    public static final ResourceKey<DamageType> DAMAGE_TYPE = ResourceKey.create(Registries.DAMAGE_TYPE, ACTIVATE.id());
+    public enum Action { BEGIN, CONFIRM, CANCEL }
+    record Selection(int id, Vec3 forward) {}
     static final int COOLDOWN_TICKS = 5 * 60 * 20;
     static final int WINDUP_TICKS = 10;
     static final int RECOVERY_TICKS = 12;
-    static final double COMPANION_DISTANCE = 12.0;
-    private static final double RANGE = 48.0;
-    private static final float DAMAGE = 36.0f;
-    private static final int BLOCK_LIMIT = 128;
-    private static final double SIDE_OFFSET = 1.0;
+    static final double COMPANION_DISTANCE = 12;
+    static final float DAMAGE = 600;
 
     private WorldSlash() {}
 
     static void register() {
-        ServerPlayNetworking.registerGlobalReceiver(ACTIVATE, (server, player, handler, buffer, sender) -> {
-            if (buffer.readableBytes() != 2 * Float.BYTES) {
-                return;
-            }
-            float pitch = buffer.readFloat();
-            float yaw = buffer.readFloat();
-            if (!Float.isFinite(pitch) || !Float.isFinite(yaw) || Math.abs(pitch) > 90.0f) {
-                return;
-            }
-            Vec3d look = Vec3d.fromPolar(pitch, MathHelper.wrapDegrees(yaw));
-            server.execute(() -> CompanionShadows.get(player.getServerWorld()).useWorldSlash(player, look));
+        SlashWave.register();
+        ServerPlayNetworking.registerGlobalReceiver(ACTIVATE, (payload, context) -> {
+            var server = context.server();
+            var player = context.player();
+            var buffer = payload.reader();
+            if (buffer.readableBytes() != 13) return;
+            int action = buffer.readUnsignedByte(), id = buffer.readInt();
+            float pitch = buffer.readFloat(), yaw = buffer.readFloat();
+            if (action >= Action.values().length || !Float.isFinite(pitch) || !Float.isFinite(yaw)
+                    || Math.abs(pitch) > 90) return;
+            Vec3 look = Vec3.directionFromRotation(pitch, Mth.wrapDegrees(yaw));
+            server.execute(() -> CompanionShadows.get(player.level())
+                    .useWorldSlash(player, Action.values()[action], id, look));
         });
     }
 
@@ -58,111 +49,22 @@ public final class WorldSlash {
                 .allMatch(category -> stageOf.applyAsInt(category.id) >= WheelData.MAX_STAGE);
     }
 
-    static Text message(String key, Object... args) {
-        return Text.translatable("world_slash.mahoragas_wheels." + key, args);
+    static Component message(String key, Object... args) {
+        return Component.translatable("world_slash.mahoragas_wheels." + key, args);
     }
 
-    static Vec3d aim(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion, Vec3d look) {
-        Vec3d aim = CompanionBlockThrow.aimPoint(companion, player, world, look, RANGE);
-        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.58), companion.getZ());
-        return aim.squaredDistanceTo(origin) < 1.0e-8 ? origin.add(look.multiply(RANGE)) : aim;
+    static void sync(ServerPlayer player, int id, Selection selection) {
+        if (!ServerPlayNetworking.canSend(player, PREVIEW)) return;
+        var buf = WheelPacket.buffer();
+        buf.writeInt(id).writeBoolean(selection != null);
+        if (selection != null) {
+            Vec3 f = selection.forward();
+            // Retain the previous preview packet layout for clients during a rolling update.
+            Vec3 marker = player.getEyePosition().add(f.scale(SlashShape.DEPTH));
+            buf.writeDouble(marker.x).writeDouble(marker.y).writeDouble(marker.z);
+            buf.writeDouble(f.x).writeDouble(f.y).writeDouble(f.z);
+        }
+        ServerPlayNetworking.send(player, WheelPacket.finish(PREVIEW, buf));
     }
 
-    static void cast(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion, Vec3d aim) {
-        Vec3d origin = new Vec3d(companion.getX(), companion.getBodyY(0.58), companion.getZ());
-        Vec3d direction = aim.subtract(origin).normalize();
-        if (direction.lengthSquared() < 1.0e-8) {
-            direction = player.getRotationVec(1.0f);
-        }
-        Vec3d side = new Vec3d(-direction.z, 0, direction.x).normalize();
-        if (side.lengthSquared() < 1.0e-8) {
-            side = new Vec3d(1, 0, 0);
-        }
-
-        Set<BlockPos> broken = new HashSet<>();
-        boolean canBreak = player.canModifyBlocks() && world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING);
-        Vec3d center = cutLane(world, player, companion, origin, direction, RANGE, canBreak, broken);
-        double depth = origin.distanceTo(center);
-        Set<LivingEntity> damaged = new HashSet<>();
-        DamageSource damage = world.getDamageSources().indirectMagic(companion, player);
-        hitLane(world, companion, damage, origin, center, damaged);
-
-        for (double offset : new double[]{-SIDE_OFFSET, SIDE_OFFSET}) {
-            Vec3d start = origin.add(side.multiply(offset));
-            Vec3d end = cutLane(world, player, companion, start, direction, depth, canBreak, broken);
-            hitLane(world, companion, damage, start, end, damaged);
-            for (double step = 1.0; step < start.distanceTo(end); step += 1.35) {
-                Vec3d p = start.add(direction.multiply(step));
-                world.spawnParticles(ParticleTypes.END_ROD, p.x, p.y, p.z, 1, 0, 0, 0, 0);
-            }
-        }
-
-        Vec3d facing = origin.add(direction.multiply(5.0));
-        companion.getLookControl().lookAt(facing.x, facing.y, facing.z, 90.0f, 90.0f);
-        companion.swingHand(Hand.MAIN_HAND);
-        companion.playSound(SoundEvents.ENTITY_WARDEN_SONIC_BOOM, 1.2f, 0.75f);
-        companion.playSound(SoundEvents.ENTITY_PLAYER_ATTACK_SWEEP, 1.6f, 0.7f);
-        for (double step = 0.6; step < depth; step += 2.0) {
-            Vec3d p = origin.add(direction.multiply(step));
-            world.spawnParticles(ParticleTypes.SWEEP_ATTACK, p.x, p.y, p.z, 1, 0, 0, 0, 0);
-        }
-    }
-
-    private static Vec3d cutLane(ServerWorld world, ServerPlayerEntity player, MahoragaCompanion companion,
-                                Vec3d start, Vec3d direction, double range, boolean canBreak, Set<BlockPos> broken) {
-        Vec3d end = start;
-        for (double t = 0; t <= range; t += 0.5) {
-            Vec3d p = start.add(direction.multiply(t));
-            BlockPos pos = BlockPos.ofFloored(p);
-            if (!world.isInBuildLimit(pos) || !world.getWorldBorder().contains(pos)
-                    || !world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-                break;
-            }
-            end = p;
-        }
-        if (start.squaredDistanceTo(end) < 1.0e-8) {
-            return start;
-        }
-        Vec3d cursor = start;
-        while (true) {
-            var hit = world.raycast(new RaycastContext(cursor, end, RaycastContext.ShapeType.COLLIDER,
-                    RaycastContext.FluidHandling.NONE, companion));
-            if (hit.getType() == HitResult.Type.MISS) {
-                return end;
-            }
-            BlockPos pos = hit.getBlockPos();
-            if (!canBreak || broken.size() >= BLOCK_LIMIT || broken.contains(pos)
-                    || !MahoragaTerrain.breakBlock(world, player, pos, true)) {
-                return hit.getPos();
-            }
-            broken.add(pos);
-            cursor = hit.getPos();
-        }
-    }
-
-    private static void hitLane(ServerWorld world, MahoragaCompanion companion, DamageSource damage,
-                                Vec3d start, Vec3d end, Set<LivingEntity> damaged) {
-        if (start.squaredDistanceTo(end) < 1.0e-8) {
-            return;
-        }
-        Box search = new Box(start, end).expand(1.0);
-        List<LivingEntity> targets = world.getEntitiesByClass(LivingEntity.class, search, companion::canHitCommandThrow);
-        for (LivingEntity target : targets) {
-            if (damaged.contains(target)) {
-                continue;
-            }
-            Vec3d contact = contactPoint(target.getBoundingBox(), start, end);
-            Vec3d body = target.getBoundingBox().getCenter();
-            if (contact != null && world.raycast(new RaycastContext(contact, body, RaycastContext.ShapeType.COLLIDER,
-                    RaycastContext.FluidHandling.NONE, companion)).getType() == HitResult.Type.MISS) {
-                damaged.add(target);
-                target.damage(damage, DAMAGE);
-            }
-        }
-    }
-
-    private static Vec3d contactPoint(Box box, Vec3d start, Vec3d end) {
-        Box margin = box.expand(0.45, 0.65, 0.45);
-        return margin.contains(start) ? start : margin.raycast(start, end).orElse(null);
-    }
 }

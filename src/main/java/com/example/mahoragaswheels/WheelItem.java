@@ -1,34 +1,19 @@
 package com.example.mahoragaswheels;
 
-import dev.emi.trinkets.api.SlotReference;
-import dev.emi.trinkets.api.TrinketItem;
-import java.util.List;
 import java.util.Locale;
-import net.minecraft.client.item.TooltipContext;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
-import net.minecraft.world.World;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 
-public class WheelItem extends TrinketItem {
-    public WheelItem(Settings settings) {
+public class WheelItem extends net.minecraft.world.item.Item {
+    public WheelItem(Properties settings) {
         super(settings);
     }
 
     @Override
-    public void onEquip(ItemStack stack, SlotReference slot, LivingEntity entity) {
-        super.onEquip(stack, slot, entity);
-        if (entity instanceof ServerPlayerEntity player) {
-            WheelAdvancements.syncFromWheel(player, stack);
-        }
-    }
-
-    @Override
-    public void appendTooltip(ItemStack stack, @Nullable World world, List<Text> tooltip, TooltipContext context) {
-        tooltip.add(Text.literal("Адаптируется к получаемому урону").formatted(Formatting.DARK_GRAY));
+    public void appendHoverText(ItemStack stack, TooltipContext world, net.minecraft.world.item.component.TooltipDisplay display, java.util.function.Consumer<Component> tooltip, TooltipFlag context) {
+        tooltip.accept(Component.literal("Адаптируется к получаемому урону").withStyle(ChatFormatting.DARK_GRAY));
 
         int shown = 0;
         for (WheelData.Entry e : WheelData.entries(stack)) {
@@ -36,7 +21,7 @@ public class WheelItem extends TrinketItem {
                 continue;
             }
             if (shown >= 16) {
-                tooltip.add(Text.literal("...").formatted(Formatting.GRAY));
+                tooltip.accept(Component.literal("...").withStyle(ChatFormatting.GRAY));
                 break;
             }
             shown++;
@@ -51,23 +36,23 @@ public class WheelItem extends TrinketItem {
             boolean lowered = e.active() < e.stage();
 
             String line;
-            Formatting color;
+            ChatFormatting color;
             if (e.stage() >= WheelData.MAX_STAGE) {
                 line = "К " + phrase + ": завершено, сейчас " + percent + "%";
-                color = lowered ? Formatting.YELLOW : Formatting.GOLD;
+                color = lowered ? ChatFormatting.YELLOW : ChatFormatting.GOLD;
             } else {
                 float need = MahoragasWheels.CONFIG.requirement(e.stage());
                 line = String.format(Locale.ROOT, "К %s: этап %d/%d, %d%% (%.1f/%.0f)",
                         phrase, e.stage(), WheelData.MAIN_STAGES, percent, e.progress(), need);
-                color = lowered ? Formatting.YELLOW : Formatting.GRAY;
+                color = lowered ? ChatFormatting.YELLOW : ChatFormatting.GRAY;
             }
             if (lowered) {
                 line += " [выбран этап " + e.active() + "]";
             }
-            tooltip.add(Text.literal(line).formatted(color));
+            tooltip.accept(Component.literal(line).withStyle(color));
         }
         if (shown == 0) {
-            tooltip.add(Text.literal("Адаптаций пока нет").formatted(Formatting.GRAY));
+            tooltip.accept(Component.literal("Адаптаций пока нет").withStyle(ChatFormatting.GRAY));
         }
     }
 }

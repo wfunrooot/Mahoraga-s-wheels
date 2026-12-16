@@ -2,14 +2,11 @@ package com.example.mahoragaswheels.client;
 
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.sound.PositionedSoundInstance;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.RotationAxis;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 
 /**
  * Уведомление о пройденном этапе: колесо делает поворот на 1/8 над текстом.
@@ -17,7 +14,7 @@ import net.minecraft.util.math.RotationAxis;
  */
 public final class StageNotification {
     private static final Identifier WHEEL_TEXTURE =
-            new Identifier(MahoragasWheels.MOD_ID, "textures/item/mahoraga_wheel.png");
+            Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "textures/item/mahoraga_wheel.png");
 
     private static final long APPEAR_MS = 300;
     private static final long ROTATE_START_MS = 450;
@@ -50,7 +47,7 @@ public final class StageNotification {
         return (alpha << 24) | rgb;
     }
 
-    public static void render(DrawContext ctx, float tickDelta) {
+    public static void render(GuiGraphicsExtractor ctx) {
         if (startMs < 0 || !MahoragasWheels.CONFIG.showStageNotification) {
             return;
         }
@@ -59,8 +56,8 @@ public final class StageNotification {
             startMs = -1;
             return;
         }
-        MinecraftClient mc = MinecraftClient.getInstance();
-        if (mc.options.hudHidden) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gui.hud.isHidden()) {
             return;
         }
 
@@ -70,8 +67,8 @@ public final class StageNotification {
         // Звук поворота колеса строго в момент, когда оно начинает вращаться
         if (!turnSoundPlayed && t >= ROTATE_START_MS) {
             turnSoundPlayed = true;
-            mc.getSoundManager().play(PositionedSoundInstance.master(
-                    fin ? MahoragasWheels.WHEEL_TURN_FINAL : MahoragasWheels.WHEEL_TURN, 1.0F, 1.0F));
+            mc.getSoundManager().play(SimpleSoundInstance.forUI(
+                    net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(fin ? MahoragasWheels.WHEEL_TURN_FINAL : MahoragasWheels.WHEEL_TURN), 1.0F, 1.0F));
         }
 
         float appear = clamp01(t / (float) APPEAR_MS);
@@ -92,12 +89,12 @@ public final class StageNotification {
         float slide = -12.0f * (1.0f - appear);
 
         float scale = Math.max(0.5f, Math.min(2.0f, MahoragasWheels.CONFIG.notificationScale));
-        float centerX = ctx.getScaledWindowWidth() / 2.0f;
+        float centerX = ctx.guiWidth() / 2.0f;
 
-        MatrixStack m = ctx.getMatrices();
-        m.push();
-        m.translate(centerX, 14.0f * scale + slide, 0.0f);
-        m.scale(scale, scale, 1.0f);
+        var m = ctx.pose();
+        m.pushMatrix();
+        m.translate(centerX, 14.0f * scale + slide);
+        m.scale(scale, scale);
 
         // Точки-этапы вокруг колеса: по часовой, начиная сверху
         for (int i = 0; i < 8; i++) {
@@ -109,17 +106,13 @@ public final class StageNotification {
         }
 
         // Колесо: поворот по часовой стрелке
-        m.push();
-        m.translate(0.0f, 48.0f, 0.0f);
-        m.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(angle));
-        m.scale(3.5f, 3.5f, 1.0f);
-        m.translate(-8.0f, -8.0f, 0.0f);
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        ctx.setShaderColor(1.0f, 1.0f, 1.0f, alpha);
-        ctx.drawTexture(WHEEL_TEXTURE, 0, 0, 0.0f, 0.0f, 16, 16, 16, 16);
-        ctx.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        m.pop();
+        m.pushMatrix();
+        m.translate(0.0f, 48.0f);
+        m.rotate((float)Math.toRadians(angle));
+        m.scale(3.5f, 3.5f);
+        m.translate(-8.0f, -8.0f);
+        ctx.blit(net.minecraft.client.gui.GuiPipeline.TEXTURED, WHEEL_TEXTURE, 0, 0, 0, 0, 16, 16, 16, 16, argb(a, 0xFFFFFF));
+        m.popMatrix();
 
         // Тексты
         String title = fin ? "Адаптация завершена"
@@ -135,18 +128,18 @@ public final class StageNotification {
             }
         }
 
-        m.push();
-        m.translate(0.0f, 102.0f, 0.0f);
-        m.scale(1.4f, 1.4f, 1.0f);
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal(title), 0, 0, argb(a, 0xF2C94C));
-        m.pop();
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("Адаптация к " + phrase),
+        m.pushMatrix();
+        m.translate(0.0f, 102.0f);
+        m.scale(1.4f, 1.4f);
+        ctx.centeredText(mc.font, Component.literal(title), 0, 0, argb(a, 0xF2C94C));
+        m.popMatrix();
+        ctx.centeredText(mc.font, Component.literal("Адаптация к " + phrase),
                 0, 118, argb(a, 0xF1EFE8));
-        ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal(res), 0, 132, argb(a, 0x9FE1CB));
+        ctx.centeredText(mc.font, Component.literal(res), 0, 132, argb(a, 0x9FE1CB));
         if (!note.isEmpty()) {
-            ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal(note), 0, 144, argb(a, 0xFAC775));
+            ctx.centeredText(mc.font, Component.literal(note), 0, 144, argb(a, 0xFAC775));
         }
 
-        m.pop();
+        m.popMatrix();
     }
 }

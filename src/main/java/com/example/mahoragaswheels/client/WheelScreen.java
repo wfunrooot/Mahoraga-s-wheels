@@ -1,30 +1,29 @@
 package com.example.mahoragaswheels.client;
 
+import com.example.mahoragaswheels.WheelPacket;
 import com.example.mahoragaswheels.DamageCategory;
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
 import com.example.mahoragaswheels.WheelNetworking;
 import com.example.mahoragaswheels.boss.CompanionAdaptation;
-import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.tooltip.Tooltip;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.text.OrderedText;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 
 public class WheelScreen extends Screen {
     private static final Identifier WHEEL_TEXTURE =
-            new Identifier(MahoragasWheels.MOD_ID, "textures/item/mahoraga_wheel.png");
+            Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "textures/item/mahoraga_wheel.png");
     private static final int GOLD = 0xFFD5A550;
     private static final int PALE_GOLD = 0xFFFFDF9B;
     private static final int FINAL_GOLD = 0xFFFFC45B;
@@ -119,7 +118,7 @@ public class WheelScreen extends Screen {
         selectedIndex = useCompanion ? companionIndex : wheelIndex;
         page = selectedIndex / rowsPerPage;
         if (useCompanion && ClientPlayNetworking.canSend(CompanionAdaptation.REQUEST)) {
-            ClientPlayNetworking.send(CompanionAdaptation.REQUEST, PacketByteBufs.create());
+            ClientPlayNetworking.send(WheelPacket.finish(CompanionAdaptation.REQUEST, WheelPacket.buffer()));
         }
         refreshButtons();
     }
@@ -145,47 +144,47 @@ public class WheelScreen extends Screen {
         page = selectedIndex / rowsPerPage;
         int tabWidth = Math.min(115, (panelWidth - 24) / 2);
         int centerX = (left + right) / 2;
-        wheelTabButton = addDrawableChild(new GoldButton(centerX - tabWidth - 3, top + 5, tabWidth, BUTTON_HEIGHT,
+        wheelTabButton = addRenderableWidget(new GoldButton(centerX - tabWidth - 3, top + 5, tabWidth, BUTTON_HEIGHT,
                 label("tab_wheel"), false, button -> selectTab(false)));
-        companionTabButton = addDrawableChild(new GoldButton(centerX + 3, top + 5, tabWidth, BUTTON_HEIGHT,
+        companionTabButton = addRenderableWidget(new GoldButton(centerX + 3, top + 5, tabWidth, BUTTON_HEIGHT,
                 label("tab_companion"), false, button -> selectTab(true)));
 
         rows.clear();
         for (int i = 0; i < rowsPerPage; i++) {
             int row = i;
-            rows.add(addDrawableChild(new GoldButton(listX + 5, bodyY + 22 + i * (rowHeight + 2),
-                    listWidth - 10, rowHeight, Text.empty(), true, button -> {
+            rows.add(addRenderableWidget(new GoldButton(listX + 5, bodyY + 22 + i * (rowHeight + 2),
+                    listWidth - 10, rowHeight, Component.empty(), true, button -> {
                         selectedIndex = page * rowsPerPage + row;
                         refreshButtons();
                     })));
         }
 
         int pagerY = bodyBottom - BUTTON_HEIGHT - 5;
-        previous = button(listX + 5, pagerY, 19, Text.literal("<"), "previous", () -> selectPage(page - 1));
-        next = button(listX + listWidth - 24, pagerY, 19, Text.literal(">"), "next", () -> selectPage(page + 1));
+        previous = button(listX + 5, pagerY, 19, Component.literal("<"), "previous", () -> selectPage(page - 1));
+        next = button(listX + listWidth - 24, pagerY, 19, Component.literal(">"), "next", () -> selectPage(page + 1));
         int stageY = bodyBottom - BUTTON_HEIGHT - 6;
-        decrease = button(detailX + 10, stageY, 22, Text.literal("-"), "decrease", () -> changeStage(-1));
-        increase = button(right - 41, stageY, 22, Text.literal("+"), "increase", () -> changeStage(1));
-        checklistPrevious = button(left + 15, pagerY, 19, Text.literal("<"), "previous", () -> changeChecklistPage(-1));
-        checklistNext = button(right - 34, pagerY, 19, Text.literal(">"), "next", () -> changeChecklistPage(1));
-        checklistToggle = addDrawableChild(new GoldButton(left + 9, bottom - 23,
-                Math.min(164, panelWidth - 99), BUTTON_HEIGHT, Text.empty(), false, button -> {
+        decrease = button(detailX + 10, stageY, 22, Component.literal("-"), "decrease", () -> changeStage(-1));
+        increase = button(right - 41, stageY, 22, Component.literal("+"), "increase", () -> changeStage(1));
+        checklistPrevious = button(left + 15, pagerY, 19, Component.literal("<"), "previous", () -> changeChecklistPage(-1));
+        checklistNext = button(right - 34, pagerY, 19, Component.literal(">"), "next", () -> changeChecklistPage(1));
+        checklistToggle = addRenderableWidget(new GoldButton(left + 9, bottom - 23,
+                Math.min(164, panelWidth - 99), BUTTON_HEIGHT, Component.empty(), false, button -> {
                     showChecklist = !showChecklist;
                     refreshButtons();
                 }));
-        smaller = button(left + 9, bottom - 23, 19, Text.literal("-"), "companion.smaller",
+        smaller = button(left + 9, bottom - 23, 19, Component.literal("-"), "companion.smaller",
                 () -> changeHeight(-CompanionAdaptation.HEIGHT_STEP));
-        larger = button(left + 119, bottom - 23, 19, Text.literal("+"), "companion.larger",
+        larger = button(left + 119, bottom - 23, 19, Component.literal("+"), "companion.larger",
                 () -> changeHeight(CompanionAdaptation.HEIGHT_STEP));
-        addDrawableChild(new GoldButton(right - 81, bottom - 23, 72, BUTTON_HEIGHT,
-                label("close"), false, button -> close()));
+        addRenderableWidget(new GoldButton(right - 81, bottom - 23, 72, BUTTON_HEIGHT,
+                label("close"), false, button -> onClose()));
         refreshButtons();
     }
 
-    private GoldButton button(int x, int y, int width, Text text, String hint, Runnable action) {
+    private GoldButton button(int x, int y, int width, Component text, String hint, Runnable action) {
         GoldButton button = new GoldButton(x, y, width, BUTTON_HEIGHT, text, false, ignored -> action.run());
-        button.setTooltip(Tooltip.of(label(hint)));
-        return addDrawableChild(button);
+        button.setTooltip(Tooltip.create(label(hint)));
+        return addRenderableWidget(button);
     }
 
     private void selectPage(int target) {
@@ -211,31 +210,37 @@ public class WheelScreen extends Screen {
         for (int i = 0; i < rows.size(); i++) {
             GoldButton row = rows.get(i);
             int index = page * rowsPerPage + i;
-            row.active = row.visible = !checklist && index < visible.size();
+            row.setVisible(!checklist && index < visible.size());
+            row.active = row.isVisible();
             row.current = index == selectedIndex;
-            if (row.visible) {
+            if (row.isVisible()) {
                 row.showEntry(visible.get(index));
             }
         }
-        previous.visible = next.visible = !checklist && pageCount() > 1;
-        previous.active = previous.visible && page > 0;
-        next.active = next.visible && page < pageCount() - 1;
+        previous.setVisible(!checklist && pageCount() > 1);
+        next.setVisible(previous.isVisible());
+        previous.active = previous.isVisible() && page > 0;
+        next.active = next.isVisible() && page < pageCount() - 1;
         WheelNetworking.EntryView selected = selectedEntry();
-        decrease.visible = increase.visible = !checklist && selected != null;
-        decrease.active = decrease.visible && selected.active() > 0;
-        increase.active = increase.visible && selected.active() < selected.stage();
+        decrease.setVisible(!checklist && selected != null);
+        increase.setVisible(decrease.isVisible());
+        decrease.active = decrease.isVisible() && selected.active() > 0;
+        increase.active = increase.isVisible() && selected.active() < selected.stage();
         checklistPage = Math.min(checklistPage, checklistPageCount() - 1);
-        checklistPrevious.visible = checklistNext.visible = checklist && checklistPageCount() > 1;
-        checklistPrevious.active = checklistPrevious.visible && checklistPage > 0;
-        checklistNext.active = checklistNext.visible && checklistPage < checklistPageCount() - 1;
+        checklistPrevious.setVisible(checklist && checklistPageCount() > 1);
+        checklistNext.setVisible(checklistPrevious.isVisible());
+        checklistPrevious.active = checklistPrevious.isVisible() && checklistPage > 0;
+        checklistNext.active = checklistNext.isVisible() && checklistPage < checklistPageCount() - 1;
         int total = DamageCategory.fixedCategories().size();
         checklistToggle.setMessage(showChecklist ? label("checklist.back")
                 : label("checklist.count", total - pendingBranches.size(), total));
-        checklistToggle.setTooltip(showChecklist ? null : Tooltip.of(label("checklist.open")));
-        checklistToggle.active = checklistToggle.visible = !companionTab;
-        smaller.visible = larger.visible = companionTab && companionView != null && companionView.unlocked();
-        smaller.active = smaller.visible && companionView.height() > CompanionAdaptation.MIN_HEIGHT;
-        larger.active = larger.visible && companionView.height() < CompanionAdaptation.MAX_HEIGHT;
+        checklistToggle.setTooltip(showChecklist ? null : Tooltip.create(label("checklist.open")));
+        checklistToggle.setVisible(!companionTab);
+        checklistToggle.active = checklistToggle.isVisible();
+        smaller.setVisible(companionTab && companionView != null && companionView.unlocked());
+        larger.setVisible(smaller.isVisible());
+        smaller.active = smaller.isVisible() && companionView.height() > CompanionAdaptation.MIN_HEIGHT;
+        larger.active = larger.isVisible() && companionView.height() < CompanionAdaptation.MAX_HEIGHT;
     }
 
     private void changeChecklistPage(int step) {
@@ -270,17 +275,17 @@ public class WheelScreen extends Screen {
         if (target < 0 || target > selected.stage()) {
             return;
         }
-        PacketByteBuf buf = PacketByteBufs.create();
+        FriendlyByteBuf buf = WheelPacket.buffer();
         if (companionTab) {
             if (ClientPlayNetworking.canSend(CompanionAdaptation.STAGE)) {
                 buf.writeByte(companionView.entries().get(selectedIndex).branch().ordinal()).writeByte(target);
-                ClientPlayNetworking.send(CompanionAdaptation.STAGE, buf);
+                ClientPlayNetworking.send(WheelPacket.finish(CompanionAdaptation.STAGE, buf));
             }
             return;
         }
-        buf.writeString(selected.key());
+        buf.writeUtf(selected.key());
         buf.writeVarInt(target);
-        ClientPlayNetworking.send(WheelNetworking.SET_STAGE, buf);
+        ClientPlayNetworking.send(WheelPacket.finish(WheelNetworking.SET_STAGE, buf));
     }
 
     private void changeHeight(int step) {
@@ -288,19 +293,18 @@ public class WheelScreen extends Screen {
                 && ClientPlayNetworking.canSend(CompanionAdaptation.HEIGHT)) {
             int height = companionView.height() + step;
             if (CompanionAdaptation.validHeight(height)) {
-                var buf = PacketByteBufs.create();
+                var buf = WheelPacket.buffer();
                 buf.writeByte(height);
-                ClientPlayNetworking.send(CompanionAdaptation.HEIGHT, buf);
+                ClientPlayNetworking.send(WheelPacket.finish(CompanionAdaptation.HEIGHT, buf));
             }
         }
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        renderBackground(context);
+    public void extractRenderState(GuiGraphicsExtractor context) {
         context.fill(left + 3, top + 4, right + 3, bottom + 4, 0x98000000);
         context.fill(left, top, right, bottom, INK);
-        context.drawBorder(left, top, right - left, bottom - top, LINE);
+        context.outline(left, top, right - left, bottom - top, LINE);
         context.fill(left + 1, top + 1, right - 1, top + 26, 0xFF252019);
         context.fill(left + 9, top + 25, right - 9, top + 26, GOLD);
         if (showChecklist && !companionTab) {
@@ -308,21 +312,21 @@ public class WheelScreen extends Screen {
         } else {
             renderAdaptations(context);
         }
-        if (smaller.visible) {
-            Text heightLabel = label("companion.height", Double.toString(companionView.height() / 10.0));
-            context.drawCenteredTextWithShadow(textRenderer, heightLabel, left + 74, bottom - 18, PALE_GOLD);
+        if (smaller.isVisible()) {
+            Component heightLabel = label("companion.height", Double.toString(companionView.height() / 10.0));
+            context.centeredText(font, heightLabel, left + 74, bottom - 18, PALE_GOLD);
         }
-        super.render(context, mouseX, mouseY, delta);
+        super.extractRenderState(context);
     }
 
-    private void renderAdaptations(DrawContext context) {
+    private void renderAdaptations(GuiGraphicsExtractor context) {
         context.fill(listX, bodyY, listX + listWidth, bodyBottom, PANEL);
         context.fill(detailX, bodyY, right - 9, bodyBottom, PANEL);
         boolean noSpace = companionTab && companionView != null && companionView.blocked();
-        context.drawText(textRenderer, label(noSpace ? "companion.no_space" : "sources"), listX + 8, bodyY + 8,
+        context.text(font, label(noSpace ? "companion.no_space" : "sources"), listX + 8, bodyY + 8,
                 noSpace ? FINAL_GOLD : GOLD, false);
         if (pageCount() > 1) {
-            context.drawCenteredTextWithShadow(textRenderer, (page + 1) + " / " + pageCount(),
+            context.centeredText(font, (page + 1) + " / " + pageCount(),
                     listX + listWidth / 2, bodyBottom - 17, MUTED);
         }
         WheelNetworking.EntryView selected = selectedEntry();
@@ -330,20 +334,20 @@ public class WheelScreen extends Screen {
             int centerX = (detailX + right - 9) / 2;
             int centerY = (bodyY + bodyBottom) / 2;
             drawWheel(context, centerX, centerY - 12, 28, 0, -1);
-            Text message = !companionTab ? label("empty") : companionView != null ? label("companion.locked")
+            Component message = !companionTab ? label("empty") : companionView != null ? label("companion.locked")
                     : ClientPlayNetworking.canSend(CompanionAdaptation.REQUEST) ? label("companion.loading")
                     : label("companion.unavailable");
-            List<OrderedText> lines = textRenderer.wrapLines(message, right - 23 - detailX);
+            List<FormattedCharSequence> lines = font.split(message, right - 23 - detailX);
             for (int i = 0; i < lines.size(); i++) {
-                context.drawCenteredTextWithShadow(textRenderer, lines.get(i), centerX,
-                        centerY + 27 + i * textRenderer.fontHeight, MUTED);
+                context.centeredText(font, lines.get(i), centerX,
+                        centerY + 27 + i * font.lineHeight, MUTED);
             }
         } else {
             renderEntry(context, selected);
         }
     }
 
-    private void renderChecklist(DrawContext context) {
+    private void renderChecklist(GuiGraphicsExtractor context) {
         int x = left + 18;
         int endX = right - 18;
         int centerX = (left + right) / 2;
@@ -352,14 +356,14 @@ public class WheelScreen extends Screen {
 
         context.fill(left + 9, bodyY, right - 9, bodyBottom, PANEL);
         stat(context, x, endX, bodyY + 9, label("checklist.title"),
-                Text.literal(completed + " / " + total), PALE_GOLD);
+                Component.literal(completed + " / " + total), PALE_GOLD);
         context.fill(x, bodyY + 22, endX, bodyY + 26, LINE);
         if (completed > 0) {
             int fill = (endX - x) * completed / total;
             context.fill(x, bodyY + 22, x + fill, bodyY + 26, completed == total ? FINAL_LIGHT : GOLD);
         }
         if (pendingBranches.isEmpty()) {
-            context.drawCenteredTextWithShadow(textRenderer, label("checklist.complete"),
+            context.centeredText(font, label("checklist.complete"),
                     centerX, (bodyY + bodyBottom) / 2, FINAL_LIGHT);
             return;
         }
@@ -374,30 +378,30 @@ public class WheelScreen extends Screen {
             int rowX = x + (cell / checklistRows) * (columnWidth + gap);
             int rowY = bodyY + 33 + (cell % checklistRows) * CHECKLIST_ROW_HEIGHT;
             context.fill(rowX, rowY, rowX + columnWidth, rowY + CHECKLIST_ROW_HEIGHT - 3, 0xFF211E20);
-            context.drawBorder(rowX, rowY, columnWidth, CHECKLIST_ROW_HEIGHT - 3, LINE);
+            context.outline(rowX, rowY, columnWidth, CHECKLIST_ROW_HEIGHT - 3, LINE);
             stat(context, rowX + 7, rowX + columnWidth - 7, rowY + 5,
                     label("checklist.category." + branch.category().id), stageText(branch.stage()),
                     branch.stage() == 0 ? MUTED : PALE_GOLD);
         }
         if (checklistPageCount() > 1) {
-            context.drawCenteredTextWithShadow(textRenderer, (checklistPage + 1) + " / " + checklistPageCount(),
+            context.centeredText(font, (checklistPage + 1) + " / " + checklistPageCount(),
                     centerX, bodyBottom - 17, MUTED);
         }
     }
 
-    private void renderEntry(DrawContext context, WheelNetworking.EntryView entry) {
+    private void renderEntry(GuiGraphicsExtractor context, WheelNetworking.EntryView entry) {
         int x = detailX + 10;
         int endX = right - 19;
         int centerX = (x + endX) / 2;
-        List<OrderedText> titleLines = textRenderer.wrapLines(Text.literal(entry.label()), endX - x);
+        List<FormattedCharSequence> titleLines = font.split(Component.literal(entry.label()), endX - x);
         int titleLineCount = Math.min(2, titleLines.size());
         for (int i = 0; i < titleLineCount; i++) {
-            context.drawCenteredTextWithShadow(textRenderer, titleLines.get(i), centerX,
-                    bodyY + 8 + i * textRenderer.fontHeight, PALE_GOLD);
+            context.centeredText(font, titleLines.get(i), centerX,
+                    bodyY + 8 + i * font.lineHeight, PALE_GOLD);
         }
 
         int statsY = bodyBottom - 86;
-        int wheelTop = bodyY + 13 + titleLineCount * textRenderer.fontHeight;
+        int wheelTop = bodyY + 13 + titleLineCount * font.lineHeight;
         int radius = Math.min(36, (statsY - wheelTop - 18) / 2);
         if (radius >= 12) {
             drawWheel(context, centerX, (wheelTop + statsY) / 2 - 2, radius, entry.stage(), entry.active());
@@ -406,25 +410,25 @@ public class WheelScreen extends Screen {
         boolean finalActive = entry.active() >= WheelData.MAX_STAGE;
         stat(context, x, endX, statsY, label("reached"), stageText(entry.stage()), finalReached ? FINAL_GOLD : GOLD);
         stat(context, x, endX, statsY + 12, label("active"), stageText(entry.active()), finalActive ? FINAL_LIGHT : PALE_GOLD);
-        stat(context, x, endX, statsY + 24, label("resistance"), Text.literal(entry.percent() + "%"), LIGHT);
+        stat(context, x, endX, statsY + 24, label("resistance"), Component.literal(entry.percent() + "%"), LIGHT);
 
         if (finalReached) {
             int y = statsY + 36;
             context.fill(x, y, endX, y + 20, finalActive ? 0xFF67451F : 0xFF33271B);
-            context.drawBorder(x, y, endX - x, 20, finalActive ? FINAL_LIGHT : FINAL_GOLD);
-            context.drawCenteredTextWithShadow(textRenderer, label(finalActive ? "final_active" : "final_unlocked"),
+            context.outline(x, y, endX - x, 20, finalActive ? FINAL_LIGHT : FINAL_GOLD);
+            context.centeredText(font, label(finalActive ? "final_active" : "final_unlocked"),
                     centerX, y + 6, finalActive ? FINAL_LIGHT : FINAL_GOLD);
         } else {
             drawProgress(context, entry, x, endX, statsY + 39);
         }
-        context.drawCenteredTextWithShadow(textRenderer, label("adjust"), centerX, bodyBottom - 19, MUTED);
+        context.centeredText(font, label("adjust"), centerX, bodyBottom - 19, MUTED);
     }
 
-    private void drawProgress(DrawContext context, WheelNetworking.EntryView entry, int x, int endX, int y) {
+    private void drawProgress(GuiGraphicsExtractor context, WheelNetworking.EntryView entry, int x, int endX, int y) {
         int progress = Math.max(0, Math.min(100, entry.progressPercent()));
-        Text progressText = entry.progressPercent() < 0 ? Text.literal("—") : Text.literal(progress + "%");
-        Text caption = label("progress");
-        if (textRenderer.getWidth(caption) + textRenderer.getWidth(progressText) + 6 > endX - x) {
+        Component progressText = entry.progressPercent() < 0 ? Component.literal("—") : Component.literal(progress + "%");
+        Component caption = label("progress");
+        if (font.width(caption) + font.width(progressText) + 6 > endX - x) {
             caption = label("progress_short");
         }
         stat(context, x, endX, y, caption, progressText, PALE_GOLD);
@@ -436,17 +440,15 @@ public class WheelScreen extends Screen {
         }
     }
 
-    private void stat(DrawContext context, int x, int endX, int y, Text name, Text value, int color) {
-        context.drawText(textRenderer, name, x, y, MUTED, false);
-        context.drawText(textRenderer, value, endX - textRenderer.getWidth(value), y, color, false);
+    private void stat(GuiGraphicsExtractor context, int x, int endX, int y, Component name, Component value, int color) {
+        context.text(font, name, x, y, MUTED, false);
+        context.text(font, value, endX - font.width(value), y, color, false);
     }
 
-    private void drawWheel(DrawContext context, int x, int y, int radius, int reached, int active) {
+    private void drawWheel(GuiGraphicsExtractor context, int x, int y, int radius, int reached, int active) {
         int size = 2 * radius - 15;
-        RenderSystem.enableBlend();
-        context.drawTexture(WHEEL_TEXTURE, x - size / 2, y - size / 2, size, size,
-                0.0f, 0.0f, 16, 16, 16, 16);
-        RenderSystem.disableBlend();
+        context.blit(net.minecraft.client.gui.GuiPipeline.TEXTURED, WHEEL_TEXTURE, x - size / 2, y - size / 2,
+                0, 0, size, size, 16, 16, 16, 16);
         // Stage 8 completes the turn. Stage 9 uses the same slot with its own styling.
         int activeSlot = active >= WheelData.MAIN_STAGES ? 0 : active;
         int topStage = activeSlot == 0 ? active : reached >= WheelData.MAIN_STAGES ? reached : 0;
@@ -459,7 +461,7 @@ public class WheelScreen extends Screen {
         }
     }
 
-    private void drawStageMarker(DrawContext context, int x, int y, int stage, boolean active, boolean reached) {
+    private void drawStageMarker(GuiGraphicsExtractor context, int x, int y, int stage, boolean active, boolean reached) {
         boolean finale = stage >= WheelData.MAX_STAGE;
         int color = finale ? FINAL_GOLD : active ? PALE_GOLD : reached ? GOLD : MUTED;
         if (finale) {
@@ -468,50 +470,50 @@ public class WheelScreen extends Screen {
             context.fill(x - 1, y - 8, x + 2, y + 9, glow);
         }
         context.fill(x - 5, y - 6, x + 6, y + 7, active ? color : INK);
-        context.drawBorder(x - 5, y - 6, 11, 13, reached ? color : LINE);
+        context.outline(x - 5, y - 6, 11, 13, reached ? color : LINE);
         String number = Integer.toString(stage);
-        context.drawText(textRenderer, number, x - textRenderer.getWidth(number) / 2,
+        context.text(font, number, x - font.width(number) / 2,
                 y - 4, active ? INK : color, false);
     }
 
-    private static Text stageText(int stage) {
-        return stage >= WheelData.MAX_STAGE ? label("final") : Text.literal(stage + " / " + WheelData.MAX_STAGE);
+    private static Component stageText(int stage) {
+        return stage >= WheelData.MAX_STAGE ? label("final") : Component.literal(stage + " / " + WheelData.MAX_STAGE);
     }
 
-    private static Text label(String key, Object... args) {
-        return Text.translatable("screen.mahoragas_wheels." + key, args);
+    private static Component label(String key, Object... args) {
+        return Component.translatable("screen.mahoragas_wheels." + key, args);
     }
 
     @Override
-    public boolean shouldPause() {
+    public boolean isPauseScreen() {
         return false;
     }
 
-    private final class GoldButton extends ButtonWidget {
+    private final class GoldButton extends Button {
         private final boolean listRow;
         private boolean current;
         private boolean finalReached;
         private boolean finalActive;
-        private List<OrderedText> nameLines = List.of();
+        private List<FormattedCharSequence> nameLines = List.of();
 
-        private GoldButton(int x, int y, int width, int height, Text message, boolean listRow, PressAction action) {
-            super(x, y, width, height, message, action, DEFAULT_NARRATION_SUPPLIER);
+        private GoldButton(int x, int y, int width, int height, Component message, boolean listRow, OnPress action) {
+            super(x, y, width, height, message, action, DEFAULT_NARRATION);
             this.listRow = listRow;
         }
 
         private void showEntry(WheelNetworking.EntryView entry) {
             finalReached = entry.stage() >= WheelData.MAX_STAGE;
             finalActive = entry.active() >= WheelData.MAX_STAGE;
-            Text name = Text.literal(entry.label());
+            Component name = Component.literal(entry.label());
             setMessage(name);
-            List<OrderedText> wrapped = textRenderer.wrapLines(name, getWidth() - (finalReached ? 24 : 13));
-            int visibleLines = Math.min(wrapped.size(), Math.max(1, (getHeight() - 2) / textRenderer.fontHeight));
+            List<FormattedCharSequence> wrapped = font.split(name, getWidth() - (finalReached ? 24 : 13));
+            int visibleLines = Math.min(wrapped.size(), Math.max(1, (getHeight() - 2) / font.lineHeight));
             nameLines = wrapped.subList(0, visibleLines);
-            setTooltip(wrapped.size() > visibleLines ? Tooltip.of(name) : null);
+            setTooltip(wrapped.size() > visibleLines ? Tooltip.create(name) : null);
         }
 
         @Override
-        protected void renderButton(DrawContext context, int mouseX, int mouseY, float delta) {
+        protected void extractContents(GuiGraphicsExtractor context) {
             int x = getX();
             int y = getY();
             boolean highlighted = active && (isHovered() || isFocused());
@@ -521,17 +523,17 @@ public class WheelScreen extends Screen {
                 border = finalActive ? FINAL_LIGHT : FINAL_GOLD;
             }
             context.fill(x, y, x + getWidth(), y + getHeight(), background);
-            context.drawBorder(x, y, getWidth(), getHeight(), border);
+            context.outline(x, y, getWidth(), getHeight(), border);
             int color = active ? LIGHT : 0xFF8D7C63;
             int textY = y + (getHeight() - 8) / 2;
             if (listRow) {
                 if (current) {
                     context.fill(x + 1, y + 2, x + 3, y + getHeight() - 2, GOLD);
                 }
-                int nameY = y + (getHeight() - nameLines.size() * textRenderer.fontHeight) / 2 + 1;
+                int nameY = y + (getHeight() - nameLines.size() * font.lineHeight) / 2 + 1;
                 for (int i = 0; i < nameLines.size(); i++) {
-                    context.drawText(textRenderer, nameLines.get(i), x + 7,
-                            nameY + i * textRenderer.fontHeight, color, false);
+                    context.text(font, nameLines.get(i), x + 7,
+                            nameY + i * font.lineHeight, color, false);
                 }
                 if (finalReached) {
                     int dx = x + getWidth() - 9;
@@ -540,7 +542,7 @@ public class WheelScreen extends Screen {
                     context.fill(dx - 3, dy - 1, dx + 4, dy + 2, border);
                 }
             } else {
-                context.drawCenteredTextWithShadow(textRenderer, getMessage(), x + getWidth() / 2, textY, color);
+                context.centeredText(font, getMessage(), x + getWidth() / 2, textY, color);
             }
         }
     }

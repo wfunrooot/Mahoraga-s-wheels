@@ -7,72 +7,109 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import net.minecraft.block.BlockState;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityDimensions;
-import net.minecraft.entity.EntityPose;
-import net.minecraft.entity.ItemEntity;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.ai.control.FlightMoveControl;
-import net.minecraft.entity.ai.control.MoveControl;
-import net.minecraft.entity.ai.pathing.BirdNavigation;
-import net.minecraft.entity.ai.pathing.EntityNavigation;
-import net.minecraft.entity.ai.pathing.MobNavigation;
-import net.minecraft.entity.attribute.DefaultAttributeContainer;
-import net.minecraft.entity.attribute.EntityAttributes;
-import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.entity.damage.DamageTypes;
-import net.minecraft.entity.data.DataTracker;
-import net.minecraft.entity.data.TrackedData;
-import net.minecraft.entity.data.TrackedDataHandlerRegistry;
-import net.minecraft.entity.mob.MobEntity;
-import net.minecraft.entity.mob.PathAwareEntity;
-import net.minecraft.entity.passive.TameableEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.particle.ParticleTypes;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ChunkTicketType;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.util.Hand;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.GameRules;
-import net.minecraft.world.World;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.control.FlyingMoveControl;
+import net.minecraft.world.entity.ai.control.MoveControl;
+import net.minecraft.world.entity.ai.navigation.FlyingPathNavigation;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /** A temporary manifestation. Ownership and the victory gate live in CompanionShadows. */
-public final class MahoragaCompanion extends PathAwareEntity {
+public final class MahoragaCompanion extends PathfinderMob implements GrappleHold.Holder {
     private static final double NEAR_OWNER = 8.0;
     private static final double THROW_RANGE = 16.0;
     private static final double DEFENSE_RANGE = 14.0;
     private static final float PLAYER_THREAT_DAMAGE = 10.0f;
     private static final float RETALIATION_PRECISION = 0.0001f;
     private static final int PLAYER_THREAT_TICKS = 20 * 10;
-    private static final int MELEE_COOLDOWN_TICKS = 18;
+    private static final EntityDataAccessor<Integer> PINNED = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.INT);
+    void pin(LivingEntity target) {
+        entityData.set(PINNED, target == null ? -1 : target.getId());
+        if (target instanceof GrappleHold grip) grip.mahoragaHold(this);
+    }
+
+    public boolean holds(net.minecraft.world.entity.player.Player player) {
+        return isAlive() && !isRemoved() && player.isAlive() && !player.isSpectator() && player.level() == level()
+                && entityData.get(PINNED) == player.getId() && distanceToSqr(player) <= 25;
+    }
+
+    boolean guardTarget(LivingEntity victim) {
+        if (!(level() instanceof ServerLevel world) || isRemoved() || !isAlive() || hidingUntil != 0) return false;
+        ServerPlayer player = findOwner(world);
+        return player != null && player.level() == world && player.isAlive() && canDefendAgainst(world, player, victim);
+    }
+
+    @Override
+    public float maxUpStep() {
+        return Math.max(1.25f, super.maxUpStep());
+    }
+
     private static final int FOLLOW_SAMPLE_INTERVAL = 10;
     private static final int TRAP_SAMPLE_INTERVAL = 5;
     private static final double MIN_ESCAPE_DISTANCE = 3.0;
     private static final double COLLISION_EPSILON = 1.0e-5;
     private static final int TICKET_RADIUS = 2;
-    private static final ChunkTicketType<UUID> FOLLOW_TICKET = ChunkTicketType.create(
-            "mahoragas_wheels_companion_flight", Comparator.<UUID>naturalOrder(), 40);
-    private static final TrackedData<Integer> BODY_HEIGHT = DataTracker.registerData(
-            MahoragaCompanion.class, TrackedDataHandlerRegistry.INTEGER);
-    private static final TrackedData<Integer> WHEEL_TURNS = DataTracker.registerData(
-            MahoragaCompanion.class, TrackedDataHandlerRegistry.INTEGER);
-    private static final TrackedData<Boolean> SLASH_WINDUP = DataTracker.registerData(
-            MahoragaCompanion.class, TrackedDataHandlerRegistry.BOOLEAN);
-    private static final TrackedData<Boolean> SLASH_RELEASE = DataTracker.registerData(
-            MahoragaCompanion.class, TrackedDataHandlerRegistry.BOOLEAN);
+    private static final EntityDataAccessor<Integer> BODY_HEIGHT = SynchedEntityData.defineId(
+            MahoragaCompanion.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> WHEEL_TURNS = SynchedEntityData.defineId(
+            MahoragaCompanion.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> SLASH_WINDUP = SynchedEntityData.defineId(
+            MahoragaCompanion.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> SLASH_RELEASE = SynchedEntityData.defineId(
+            MahoragaCompanion.class, EntityDataSerializers.BOOLEAN);
     private final MahoragaVisualState visuals = new MahoragaVisualState();
-    private Vec3d slashAim;
+    private static final EntityDataAccessor<Long> GESTURE = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Integer> ACTIVITY = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> ESCORT = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<ItemStack> INSPECTED = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.ITEM_STACK);
+    private static final EntityDataAccessor<ItemStack> COMBAT_ITEM = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.ITEM_STACK);
+    private static final EntityDataAccessor<Boolean> GOLD_NECKLACE = SynchedEntityData.defineId(MahoragaCompanion.class, EntityDataSerializers.BOOLEAN);
+    void combatItem(ItemStack stack) { entityData.set(COMBAT_ITEM, stack); }
+    ItemStack combatItem() { return entityData.get(COMBAT_ITEM); }
+
+    private int hidingUntil;
+    public long gesture() { return entityData.get(GESTURE); }
+    public MahoragaBossEntity.Motion activity() { return MahoragaBossEntity.Motion.of(entityData.get(ACTIVITY)); }
+    public boolean escorting() { return entityData.get(ESCORT); }
+    public ItemStack inspectedItem() { return combatItem().isEmpty() ? entityData.get(INSPECTED) : combatItem(); }
+
+    void gesture(MahoragaBossEntity.Motion motion, int ticks) {
+        entityData.set(GESTURE, level().getGameTime() << 16 | (long)ticks << 8 | motion.ordinal());
+    }
+
+    WorldSlash.Selection slashSelection;
+    private SlashShape slashAim;
     private int slashReleaseAge;
     private int slashPoseAge;
     private LivingEntity directAttacker;
@@ -103,77 +140,106 @@ public final class MahoragaCompanion extends PathAwareEntity {
     private final CompanionProjectileGuard projectileGuard = new CompanionProjectileGuard();
     private final CompanionBlockThrow blockThrow = new CompanionBlockThrow();
     private final CompanionBehavior behavior = new CompanionBehavior();
-    private final EntityNavigation flyingNavigation;
+    private final PathNavigation flyingNavigation;
     private final MoveControl flyingControl;
-    private EntityNavigation walkingNavigation;
+    private PathNavigation walkingNavigation;
     private MoveControl walkingControl;
     private CompanionAdaptation adaptation;
     private UUID owner;
     private int appliedHeight = CompanionAdaptation.MIN_HEIGHT;
     private ChunkPos flightTicket;
-    private Vec3d previousPosition;
+    private Vec3 previousPosition;
     private int stalledSamples;
     private boolean trapped;
-    private Vec3d escapeTarget;
+    private Vec3 escapeTarget;
     private int escapeUntil;
-    private int nextMeleeAge;
+    private final CompanionCombat combat = new CompanionCombat();
+    private final OwnerDeparture departure = new OwnerDeparture();
+    private boolean following;
+    private int nextGroundPath, jumpUntil, nextJump;
+    private Vec3 jumpDirection = Vec3.ZERO;
     private int alertUntil;
+    private Vec3 lastOwnerPosition;
 
-    public MahoragaCompanion(EntityType<? extends MahoragaCompanion> type, World world) {
+    public MahoragaCompanion(EntityType<? extends MahoragaCompanion> type, Level world) {
         super(type, world);
         flyingNavigation = getNavigation();
-        flyingControl = new FlightMoveControl(this, 55, true);
+        flyingControl = new FlyingMoveControl(this, 55, true);
         moveControl = flyingControl;
-        setNoGravity(true);
-        setPersistent();
+        useWalking(true);
+        setPersistenceRequired();
     }
 
-    static DefaultAttributeContainer.Builder createAttributes() {
+    static AttributeSupplier.Builder createAttributes() {
         return createMobAttributes()
-                .add(EntityAttributes.GENERIC_MAX_HEALTH, 80.0)
-                .add(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.34)
-                .add(EntityAttributes.GENERIC_FLYING_SPEED, 0.66)
-                .add(EntityAttributes.GENERIC_ATTACK_DAMAGE, 8.0)
-                .add(EntityAttributes.GENERIC_FOLLOW_RANGE, 32.0);
+                .add(Attributes.MAX_HEALTH, 80.0)
+                .add(Attributes.MOVEMENT_SPEED, 0.34)
+                .add(Attributes.FLYING_SPEED, 0.66)
+                .add(Attributes.STEP_HEIGHT, 1.15)
+                .add(Attributes.ATTACK_DAMAGE, 32.0)
+                .add(Attributes.FOLLOW_RANGE, 32.0);
     }
 
     @Override
-    protected EntityNavigation createNavigation(World world) {
-        BirdNavigation navigation = new BirdNavigation(this, world);
-        navigation.setCanEnterOpenDoors(true);
+    protected PathNavigation createNavigation(Level world) {
+        FlyingPathNavigation navigation = new FlyingPathNavigation(this, world);
         return navigation;
     }
 
     @Override
-    protected void initDataTracker() {
-        super.initDataTracker();
-        dataTracker.startTracking(BODY_HEIGHT, CompanionAdaptation.MIN_HEIGHT);
-        dataTracker.startTracking(WHEEL_TURNS, 0);
-        dataTracker.startTracking(SLASH_WINDUP, false);
-        dataTracker.startTracking(SLASH_RELEASE, false);
+    protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(COMBAT_ITEM, ItemStack.EMPTY);
+        builder.define(PINNED, -1);
+        builder.define(GESTURE, 0L);
+        builder.define(ACTIVITY, 0);
+        builder.define(ESCORT, false);
+        builder.define(INSPECTED, ItemStack.EMPTY);
+        builder.define(BODY_HEIGHT, CompanionAdaptation.MIN_HEIGHT);
+        builder.define(WHEEL_TURNS, 0);
+        builder.define(GOLD_NECKLACE, false);
+        builder.define(SLASH_WINDUP, false);
+        builder.define(SLASH_RELEASE, false);
     }
 
     @Override
-    public void onTrackedDataSet(TrackedData<?> key) {
-        super.onTrackedDataSet(key);
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
         if (BODY_HEIGHT.equals(key)) {
-            appliedHeight = dataTracker.get(BODY_HEIGHT);
-            calculateDimensions();
-        } else if (getWorld().isClient) {
+            appliedHeight = entityData.get(BODY_HEIGHT);
+            refreshDimensions();
+        } else if (level().isClientSide()) {
             if (WHEEL_TURNS.equals(key)) {
-                visuals.updateTurn(dataTracker.get(WHEEL_TURNS), age);
-            } else if ((SLASH_WINDUP.equals(key) && dataTracker.get(SLASH_WINDUP))
-                    || (SLASH_RELEASE.equals(key) && dataTracker.get(SLASH_RELEASE))) {
-                slashPoseAge = age;
+                visuals.updateTurn(entityData.get(WHEEL_TURNS), tickCount);
+            } else if ((SLASH_WINDUP.equals(key) && entityData.get(SLASH_WINDUP))
+                    || (SLASH_RELEASE.equals(key) && entityData.get(SLASH_RELEASE))) {
+                slashPoseAge = tickCount;
             }
         }
     }
 
     @Override
     public void tick() {
+        Vec3 previous = position();
         super.tick();
-        if (getWorld().isClient) {
-            visuals.tickWings(hasNoGravity() && !isOnGround() && isAlive());
+        if (level().isClientSide() && entityData.get(PINNED) >= 0 && level().getEntity(entityData.get(PINNED)) instanceof GrappleHold grip) grip.mahoragaHold(this);
+        if (escorting()) {
+            Vec3 travel = position().subtract(previous);
+            if (travel.lengthSqr() > 0.0025) {
+                if (travel.horizontalDistanceSqr() > 0.001) {
+                    float yaw = (float)Math.toDegrees(Math.atan2(-travel.x, travel.z));
+                    setYRot(Mth.rotLerp(0.72f, getYRot(), yaw));
+                    setYBodyRot(getYRot());
+                    setYHeadRot(getYRot());
+                }
+                setXRot((float)-Math.toDegrees(Math.atan2(travel.y, travel.horizontalDistance())));
+            }
+        }
+        if (!level().isClientSide()) {
+            entityData.set(ACTIVITY, behavior.currentMotion().ordinal());
+            if (!ItemStack.matches(entityData.get(INSPECTED), behavior.heldItem())) entityData.set(INSPECTED, behavior.heldItem().copy());
+        } else {
+            visuals.tickWings(isNoGravity() && !onGround() && isAlive());
         }
     }
 
@@ -181,23 +247,27 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return visuals.wheelAngle(animationAge);
     }
 
+    public boolean hasGoldNecklace() {
+        return entityData.get(GOLD_NECKLACE);
+    }
+
     public float getWingOpen(float tickDelta) {
         return visuals.wingOpen(tickDelta);
     }
 
     public float getSlashWindup(float animationAge) {
-        return dataTracker.get(SLASH_WINDUP)
-                ? MathHelper.clamp((animationAge - slashPoseAge) / 7.0f, 0.0f, 1.0f) : 0.0f;
+        return entityData.get(SLASH_WINDUP)
+                ? Math.clamp((animationAge - slashPoseAge) / 7.0f, 0.0f, 1.0f) : 0.0f;
     }
 
     public float getSlashRelease(float animationAge) {
-        return dataTracker.get(SLASH_RELEASE)
-                ? MathHelper.clamp((animationAge - slashPoseAge) / WorldSlash.RECOVERY_TICKS, 0.0f, 1.0f) : -1.0f;
+        return entityData.get(SLASH_RELEASE)
+                ? Math.clamp((animationAge - slashPoseAge) / WorldSlash.RECOVERY_TICKS, 0.0f, 1.0f) : -1.0f;
     }
 
     @Override
-    public EntityDimensions getDimensions(EntityPose pose) {
-        return super.getDimensions(pose).scaled(bodyScale());
+    protected EntityDimensions getDefaultDimensions(Pose pose) {
+        return super.getDefaultDimensions(pose).scale(bodyScale());
     }
 
     public float bodyScale() {
@@ -207,55 +277,65 @@ public final class MahoragaCompanion extends PathAwareEntity {
     void bind(UUID owner, CompanionAdaptation adaptation) {
         this.owner = owner;
         this.adaptation = adaptation;
-        dataTracker.set(BODY_HEIGHT, adaptation.height());
-        dataTracker.set(WHEEL_TURNS, adaptation.wheelTurns());
+        entityData.set(BODY_HEIGHT, adaptation.height());
+        syncAdaptationAppearance();
+    }
+
+    private void syncAdaptationAppearance() {
+        entityData.set(WHEEL_TURNS, adaptation.wheelTurns());
+        entityData.set(GOLD_NECKLACE, adaptation.hasGoldNecklace());
     }
 
     boolean trySetHeight(int height) {
         float scale = height / (float) CompanionAdaptation.MIN_HEIGHT;
-        Box resized = super.getDimensions(getPose()).scaled(scale).getBoxAt(getPos());
-        if (height > appliedHeight && (!getWorld().getWorldBorder().contains(resized)
-                || resized.maxY >= getWorld().getTopY() || !getWorld().isSpaceEmpty(this, resized))) {
+        AABB resized = super.getDimensions(getPose()).scale(scale).makeBoundingBox(position());
+        if (height > appliedHeight && (!level().getWorldBorder().isWithinBounds(resized)
+                || resized.maxY >= level().getMaxY() || !level().noCollision(this, resized))) {
             return false;
         }
-        dataTracker.set(BODY_HEIGHT, height);
+        entityData.set(BODY_HEIGHT, height);
         return true;
     }
 
     @Override
-    public boolean damage(DamageSource source, float amount) {
-        if (adaptation == null || !(getWorld() instanceof ServerWorld world) || !isAlive() || amount <= 0.0f) {
-            return super.damage(source, amount);
+    public boolean hurtServer(ServerLevel damageLevel, DamageSource source, float amount) {
+        if (source.is(WorldSlash.DAMAGE_TYPE) || adaptation == null || !(level() instanceof ServerLevel world) || !isAlive() || amount <= 0.0f) {
+            return super.hurtServer(damageLevel, source, amount);
+        }
+        if (source.is(net.minecraft.tags.DamageTypeTags.IS_PROJECTILE) && onGround()
+                && !isInvulnerableTo(world, source) && random.nextFloat() < 0.15f && combat.dodge(this, world, source)) {
+            return false;
         }
         CompanionAdaptation.Branch branch = CompanionAdaptation.classify(source);
         float reduced = branch == null ? amount : amount * (1.0f - adaptation.resistance(branch, MahoragasWheels.CONFIG));
+        if (reduced <= 0 && !source.is(DamageTypes.THORNS)) gesture(MahoragaBossEntity.Motion.GUARD, 8);
         float before = getHealth();
-        boolean damaged = reduced > 0.0f && super.damage(source, reduced);
+        boolean damaged = reduced > 0.0f && super.hurtServer(damageLevel, source, reduced);
         float lost = before - getHealth();
         if (damaged || reduced <= 0.0f) {
             recordDirectThreat(world, source, lost > 0.0f ? lost : reduced <= 0.0f ? amount : 0.0f);
         }
         if (damaged && branch != null && adaptation.gain(branch, lost, MahoragasWheels.CONFIG)) {
-            dataTracker.set(WHEEL_TURNS, adaptation.wheelTurns());
+            syncAdaptationAppearance();
             CompanionShadows.get(world).adaptationChanged(findOwner(world));
         }
         return damaged;
     }
 
-    private void recordDirectThreat(ServerWorld world, DamageSource source, float lost) {
-        if (source.isOf(DamageTypes.THORNS)
-                || !(source.getAttacker() instanceof LivingEntity attacker) || !canHitCommandThrow(attacker)) {
+    private void recordDirectThreat(ServerLevel world, DamageSource source, float lost) {
+        if (source.is(DamageTypes.THORNS)
+                || !(source.getEntity() instanceof LivingEntity attacker) || !canHitCommandThrow(attacker)) {
             return;
         }
-        if (attacker instanceof ServerPlayerEntity player) {
+        if (attacker instanceof ServerPlayer player) {
             if (lost <= 0 || !Float.isFinite(lost)) {
                 return;
             }
-            playerThreats.compute(player.getUuid(),
-                    (uuid, previous) -> PlayerThreat.addDirectDamage(previous, lost, world.getTime()));
+            playerThreats.compute(player.getUUID(),
+                    (uuid, previous) -> PlayerThreat.addDirectDamage(previous, lost, world.getGameTime()));
         }
         directAttacker = attacker;
-        directThreatUntil = world.getTime() + PLAYER_THREAT_TICKS;
+        directThreatUntil = world.getGameTime() + PLAYER_THREAT_TICKS;
     }
 
     void useWalking(boolean walking) {
@@ -264,8 +344,7 @@ public final class MahoragaCompanion extends PathAwareEntity {
         }
         navigation.stop();
         if (walking && walkingNavigation == null) {
-            var walkingPaths = new MobNavigation(this, getWorld());
-            walkingPaths.setCanEnterOpenDoors(true);
+            var walkingPaths = new GroundPathNavigation(this, level());
             walkingNavigation = walkingPaths;
             walkingControl = new MoveControl(this);
         }
@@ -279,53 +358,94 @@ public final class MahoragaCompanion extends PathAwareEntity {
     }
 
     @Override
-    protected void mobTick() {
-        super.mobTick();
-        if (!(getWorld() instanceof ServerWorld world) || !isAlive()) {
+    protected void customServerAiStep(ServerLevel aiLevel) {
+        super.customServerAiStep(aiLevel);
+        if (!(level() instanceof ServerLevel world) || !isAlive()) {
             return;
         }
-        ServerPlayerEntity player = findOwner(world);
-        if (player == null || player.getWorld() != world || !player.isAlive() || player.isSpectator()) {
+        if (hidingUntil != 0) {
+            setDeltaMovement(Vec3.ZERO);
+            if (tickCount >= hidingUntil) goToShadow();
+            return;
+        }
+        ServerPlayer player = findOwner(world);
+        if (player == null || player.level() != world || !player.isAlive() || player.isSpectator()) {
             goToShadow();
             return;
         }
-        blockThrow.expire(player, world.getTime());
+        boolean highEscort = player.isFallFlying() && needsWings(world, player);
+        entityData.set(ESCORT, highEscort && slashAim == null);
+        setSprinting(false);
+        Vec3 ownerPosition = player.position();
+        Vec3 movement = lastOwnerPosition == null ? Vec3.ZERO : ownerPosition.subtract(lastOwnerPosition);
+        lastOwnerPosition = ownerPosition;
+        boolean departed = departure.update(ownerPosition, movement, !player.isFallFlying() && !player.isPassenger()
+                && !player.getAbilities().flying && !player.isSwimming());
+        double gap = position().subtract(ownerPosition).horizontalDistance();
+        if (departed && gap > 7 || movement.lengthSqr() > 25 && gap > 20) following = true;
+        if (following && gap <= 5 && Math.abs(getY() - player.getY()) < 2) {
+            following = false;
+            if (isWalking()) getNavigation().stop();
+        }
+        combat.checkImpact(this, world, player);
+        blockThrow.expire(player, world.getGameTime());
         keepFlightChunkLoaded(world);
         if (tickWorldSlash(world, player)) {
+            combat.cancel(this);
             return;
         }
         double ownerDistance = distanceTo(player);
         if (continueEscape(world)) {
             return;
         }
-        Vec3d toOwner = player.getPos().add(0.0, 0.7, 0.0).subtract(getPos());
-        boolean waitingAtEntrance = behavior.waitAtEntrance(this, world, player, toOwner);
+        Vec3 toOwner = player.position().add(0.0, 0.7, 0.0).subtract(position());
+        boolean waitingAtEntrance = !highEscort && behavior.waitAtEntrance(this, world, player, toOwner);
         if (waitingAtEntrance) {
             trapped = false;
             stalledSamples = 0;
-        } else if (age % TRAP_SAMPLE_INTERVAL == 0) {
+        } else if (tickCount % TRAP_SAMPLE_INTERVAL == 0) {
             checkForTrap(world, player);
             if (continueEscape(world)) {
                 return;
             }
         }
         if (!trapped && ownerDistance <= NEAR_OWNER && projectileGuard.guard(this, world, player)) {
-            alertUntil = age + 50;
+            alertUntil = tickCount + 50;
             behavior.interrupt(this, world);
-            useWalking(false);
+            combat.cancel(this);
+            useWalking(true);
+            return;
+        }
+        if (highEscort) {
+            combat.cancel(this);
+            following = true;
+            behavior.interrupt(this, world);
+            setTarget(null);
+            Vec3 velocity = movement.lengthSqr() <= 16.0 ? movement : Vec3.ZERO;
+            Vec3 behind = velocity.multiply(1, 0, 1).normalize().scale(-2.8);
+            Vec3 offset = ownerPosition.add(behind).add(0, 1.65, 0).subtract(position());
+            Vec3 flight = escortVelocity(offset, velocity, onGround());
+            flyTowards(world, player, offset, flight);
             return;
         }
         if (defendOwner(world, player, ownerDistance)) {
-            alertUntil = age + 50;
+            alertUntil = tickCount + 50;
             behavior.interrupt(this, world);
             return;
         }
-        boolean alert = age < alertUntil || player.getRecentDamageSource() != null;
+        combat.cancel(this);
+        boolean alert = tickCount < alertUntil || player.getLastDamageSource() != null;
         if (waitingAtEntrance && alert) {
             behavior.interrupt(this, world);
             useWalking(true);
             getNavigation().stop();
-            getLookControl().lookAt(player, 55.0f, 45.0f);
+            getLookControl().setLookAt(player, 55.0f, 45.0f);
+            return;
+        }
+        if (!waitingAtEntrance && (following || highDestination(world, player)
+                || player.isFallFlying() && ownerDistance > 8 || alert && ownerDistance > 8)) {
+            behavior.interrupt(this, world);
+            approach(world, player, 5, true);
             return;
         }
         if (!alert) {
@@ -333,38 +453,40 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return;
         }
         behavior.interrupt(this, world);
-        flyTowards(world, player, toOwner, flightStep(toOwner));
+        useWalking(true);
+        getNavigation().stop();
     }
 
-    void beginWorldSlash(Vec3d aim) {
+    void beginWorldSlash(SlashShape aim) {
         slashAim = aim;
-        slashReleaseAge = age + WorldSlash.WINDUP_TICKS;
-        dataTracker.set(SLASH_WINDUP, true);
+        slashReleaseAge = tickCount + WorldSlash.WINDUP_TICKS;
+        entityData.set(SLASH_WINDUP, true);
     }
 
-    private boolean tickWorldSlash(ServerWorld world, ServerPlayerEntity player) {
+    private boolean tickWorldSlash(ServerLevel world, ServerPlayer player) {
         if (slashAim == null) {
-            if (dataTracker.get(SLASH_RELEASE) && age >= slashReleaseAge + WorldSlash.RECOVERY_TICKS) {
-                dataTracker.set(SLASH_RELEASE, false);
+            if (entityData.get(SLASH_RELEASE) && tickCount >= slashReleaseAge + WorldSlash.RECOVERY_TICKS) {
+                entityData.set(SLASH_RELEASE, false);
             }
             return false;
         }
         behavior.interrupt(this, world);
         getNavigation().stop();
-        setVelocity(0.0, getVelocity().y, 0.0);
-        getLookControl().lookAt(slashAim.x, slashAim.y, slashAim.z, 90.0f, 70.0f);
-        if (age >= slashReleaseAge) {
-            Vec3d aim = slashAim;
+        setDeltaMovement(0.0, getDeltaMovement().y, 0.0);
+        Vec3 target = slashAim.point(0.5, 0, 12);
+        getLookControl().setLookAt(target.x, target.y, target.z, 90.0f, 70.0f);
+        if (tickCount >= slashReleaseAge) {
+            SlashShape aim = slashAim;
             slashAim = null;
-            dataTracker.set(SLASH_WINDUP, false);
-            dataTracker.set(SLASH_RELEASE, true);
-            WorldSlash.cast(world, player, this, aim);
+            entityData.set(SLASH_WINDUP, false);
+            entityData.set(SLASH_RELEASE, true);
+            SlashWave.cast(world, player, this, aim);
         }
         return true;
     }
 
-    private ServerPlayerEntity findOwner(ServerWorld world) {
-        return owner == null ? null : world.getServer().getPlayerManager().getPlayer(owner);
+    private ServerPlayer findOwner(ServerLevel world) {
+        return owner == null ? null : world.getServer().getPlayerList().getPlayer(owner);
     }
 
     CompanionBlockThrow blockThrow() {
@@ -373,71 +495,145 @@ public final class MahoragaCompanion extends PathAwareEntity {
 
     boolean canHitCommandThrow(Entity entity) {
         if (entity == this || !(entity instanceof LivingEntity living) || !living.isAlive()
-                || !(getWorld() instanceof ServerWorld world)) {
+                || !(level() instanceof ServerLevel world)) {
             return false;
         }
-        ServerPlayerEntity playerOwner = findOwner(world);
-        if (playerOwner == null || playerOwner == entity || playerOwner.getWorld() != world
-                || playerOwner.isTeammate(entity)) {
+        ServerPlayer playerOwner = findOwner(world);
+        if (playerOwner == null || playerOwner == entity || playerOwner.level() != world
+                || playerOwner.isAlliedTo(entity)) {
             return false;
         }
-        if (entity instanceof ServerPlayerEntity player) {
+        if (entity instanceof ServerPlayer player) {
             return canThrowAt(playerOwner, player);
         }
-        return !(entity instanceof TameableEntity tameable && tameable.isOwner(playerOwner));
+        return !(entity instanceof TamableAnimal tameable && tameable.isOwnedBy(playerOwner));
     }
 
-    private void flyTowards(ServerWorld world, LivingEntity target, Vec3d offset, Vec3d flight) {
+    private void flyTowards(ServerLevel world, LivingEntity target, Vec3 offset, Vec3 flight) {
         useWalking(false);
-        if (flight.lengthSquared() == 0.0) {
+        if (flight.lengthSqr() == 0.0) {
             getNavigation().stop();
-            setVelocity(Vec3d.ZERO);
+            setDeltaMovement(Vec3.ZERO);
             return;
         }
-        if (world.isSpaceEmpty(this, getBoundingBox().stretch(flight))) {
+        if (world.noCollision(this, getBoundingBox().expandTowards(flight))) {
             getNavigation().stop();
-            getLookControl().lookAt(target, 55.0f, 35.0f);
-            setVelocity(flight);
+            if (escorting()) {
+                Vec3 ahead = getEyePosition().add(flight.scale(5));
+                getLookControl().setLookAt(ahead.x, ahead.y, ahead.z, 80, 80);
+            } else getLookControl().setLookAt(target, 55.0f, 35.0f);
+            setDeltaMovement(flight);
             return;
         }
-        if (age % FOLLOW_SAMPLE_INTERVAL == 0) {
-            Vec3d waypoint = getPos().add(offset.normalize().multiply(Math.min(offset.length(), 14.0)));
-            getNavigation().startMovingTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
+        if (tickCount % FOLLOW_SAMPLE_INTERVAL == 0) {
+            Vec3 waypoint = position().add(offset.normalize().scale(Math.min(offset.length(), 14.0)));
+            getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
         }
-        if (getNavigation().isIdle() && world.isSpaceEmpty(this, getBoundingBox().stretch(0.0, 0.65, 0.0))) {
-            setVelocity(0.0, 0.65, 0.0);
+        if (getNavigation().isDone() && world.noCollision(this, getBoundingBox().expandTowards(0.0, 0.65, 0.0))) {
+            setDeltaMovement(0.0, 0.65, 0.0);
         }
     }
 
-    private static Vec3d flightStep(Vec3d toOwner) {
-        return flightStep(toOwner, 3.0, 2.05);
+    static Vec3 escortVelocity(Vec3 offset, Vec3 ownerMotion, boolean grounded) {
+        Vec3 step = ownerMotion.add(offset.scale(0.25));
+        if (step.lengthSqr() > 3.6 * 3.6) {
+            step = step.normalize().scale(3.6);
+        }
+        return grounded && step.y < 0.42 ? new Vec3(step.x, 0.42, step.z) : step;
     }
 
-    private static Vec3d flightStep(Vec3d offset, double stopDistance, double speedLimit) {
+    private boolean highDestination(ServerLevel world, LivingEntity target) {
+        // A small hill in the owner's short walk is still inside the roaming area.
+        return (target.getY() - getY() >= 3.75 && position().subtract(target.position()).horizontalDistance() < 10)
+                || (!isWalking() && needsWings(world, target));
+    }
+
+    private boolean needsWings(ServerLevel world, LivingEntity target) {
+        if (target.getY() - getY() > 5.05) return true;
+        if (!target.isFallFlying() && (isWalking() || onGround())) return false;
+        if (!target.isFallFlying() && target.onGround()) {
+            AABB feet = getBoundingBox().deflate(0.03);
+            return target.getY() >= getY() - 0.8 && !world.getBlockCollisions(this,
+                    new AABB(feet.minX, getY() - 1.25, feet.minZ, feet.maxX, getY(), feet.maxZ)).iterator().hasNext();
+        }
+        AABB below = target.getBoundingBox().deflate(0.06);
+        return !world.getBlockCollisions(target, new AABB(below.minX, below.minY - 5, below.minZ,
+                below.maxX, below.minY, below.maxZ)).iterator().hasNext();
+    }
+
+    void approach(ServerLevel world, LivingEntity target, double stop, boolean run) {
+        Vec3 offset = target.position().subtract(position());
+        if (needsWings(world, target)) {
+            double landingGap = target.onGround() || Math.abs(offset.y) > 1 ? 0.6 : stop;
+            flyTowards(world, target, offset, flightStep(offset, landingGap, 1.75));
+            return;
+        }
+        useWalking(true);
+        Vec3 dir = offset.multiply(1, 0, 1).normalize();
+        double distance = offset.horizontalDistance();
+        if (tickCount < jumpUntil && !onGround()) {
+            double carry = distance <= stop && offset.y <= 1 ? 0.05 : 0.48;
+            setDeltaMovement(jumpDirection.x * carry, getDeltaMovement().y, jumpDirection.z * carry);
+            return;
+        }
+        if (onGround() && tickCount >= nextJump && distance <= 8 && distance > 0.4) {
+            double ahead = Math.min(distance, getBbWidth() * 0.5 + 1.4);
+            Vec3 probe = position().add(dir.scale(ahead));
+            var hit = world.clip(new net.minecraft.world.level.ClipContext(probe.add(0, 5.15, 0), probe.add(0, 0.2, 0),
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, this));
+            double rise = hit.getLocation().y - getY();
+            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && rise > 1.1 && rise <= 5.05
+                    && hit.getDirection() == Direction.UP && world.noCollision(this, getBoundingBox().deflate(0.01).expandTowards(0, rise + 0.6, 0))
+                    && world.noCollision(this, getBoundingBox().move(dir.scale(ahead)).move(0, rise + 0.02, 0))) {
+                getNavigation().stop();
+                jumpDirection = dir;
+                jumpUntil = tickCount + 20;
+                nextJump = tickCount + 24;
+                setDeltaMovement(dir.x * 0.44, 0.48 + 0.12 * rise, dir.z * 0.44);
+                gesture(MahoragaBossEntity.Motion.LEAP, 11);
+                return;
+            }
+        }
+        if (distance <= stop && Math.abs(offset.y) <= 1.25) {
+            getNavigation().stop();
+            return;
+        }
+        setSprinting(run && onGround());
+        if (tickCount >= nextGroundPath) {
+            nextGroundPath = tickCount + 5;
+            if (!getNavigation().moveTo(target, run ? 1.38 : 1.0) && distance > 0.8) {
+                // Reach the foot of a ledge the ordinary walker cannot put into its path.
+                if (offset.y > 1.1 && world.noCollision(this, getBoundingBox().deflate(0.01).expandTowards(dir.scale(0.25))))
+                    setDeltaMovement(dir.x * 0.32, getDeltaMovement().y, dir.z * 0.32);
+            }
+        }
+    }
+
+    private static Vec3 flightStep(Vec3 offset, double stopDistance, double speedLimit) {
         double distance = offset.length();
         if (distance <= stopDistance) {
-            return Vec3d.ZERO;
+            return Vec3.ZERO;
         }
-        return offset.multiply(Math.min((distance - stopDistance) * 0.22, speedLimit) / distance);
+        return offset.scale(Math.min((distance - stopDistance) * 0.22, speedLimit) / distance);
     }
 
-    void recordPlayerThreat(ServerPlayerEntity playerOwner, ServerPlayerEntity attacker, float lost) {
-        if (!isAlive() || attacker.getWorld() != getWorld() || !canThrowAt(playerOwner, attacker)) {
+    void recordPlayerThreat(ServerPlayer playerOwner, ServerPlayer attacker, float lost) {
+        if (!isAlive() || attacker.level() != level() || !canThrowAt(playerOwner, attacker)) {
             return;
         }
-        long now = getWorld().getTime();
-        playerThreats.compute(attacker.getUuid(), (uuid, previous) -> PlayerThreat.addDamage(previous, lost, now));
+        long now = level().getGameTime();
+        playerThreats.compute(attacker.getUUID(), (uuid, previous) -> PlayerThreat.addDamage(previous, lost, now));
     }
 
-    public float limitRetaliation(ServerPlayerEntity target, float healthDamage) {
-        PlayerThreat threat = playerThreats.get(target.getUuid());
+    public float limitRetaliation(ServerPlayer target, float healthDamage) {
+        PlayerThreat threat = playerThreats.get(target.getUUID());
         return isAlive() && threat != null && threat.retaliating ? Math.min(healthDamage, threat.remaining) : 0.0f;
     }
 
-    public void recordRetaliation(ServerPlayerEntity target, float lost) {
-        playerThreats.computeIfPresent(target.getUuid(),
+    public void recordRetaliation(ServerPlayer target, float lost) {
+        playerThreats.computeIfPresent(target.getUUID(),
                 (uuid, threat) -> threat.retaliating ? threat.subtractDamage(lost) : threat);
-        if (!playerThreats.containsKey(target.getUuid()) && getTarget() == target) {
+        if (!playerThreats.containsKey(target.getUUID()) && getTarget() == target) {
             setTarget(null);
         }
     }
@@ -446,13 +642,13 @@ public final class MahoragaCompanion extends PathAwareEntity {
         playerThreats.remove(uuid);
     }
 
-    private boolean defendOwner(ServerWorld world, ServerPlayerEntity player, double ownerDistance) {
+    private boolean defendOwner(ServerLevel world, ServerPlayer player, double ownerDistance) {
         LivingEntity enemy = getTarget();
         if (trapped) {
             setTarget(null);
             return false;
         }
-        boolean directThreat = world.getTime() < directThreatUntil && directAttacker != null
+        boolean directThreat = world.getGameTime() < directThreatUntil && directAttacker != null
                 && canDefendAgainst(world, player, directAttacker);
         if (directThreat) {
             enemy = directAttacker;
@@ -460,8 +656,8 @@ public final class MahoragaCompanion extends PathAwareEntity {
             setTarget(null);
             return false;
         }
-        if (age % TRAP_SAMPLE_INTERVAL == 0) {
-            playerThreats.values().removeIf(threat -> threat.isExpired(world.getTime()));
+        if (tickCount % TRAP_SAMPLE_INTERVAL == 0) {
+            playerThreats.values().removeIf(threat -> threat.isExpired(world.getGameTime()));
             if (!canDefendAgainst(world, player, enemy)) {
                 enemy = findThreat(world, player);
             }
@@ -471,76 +667,60 @@ public final class MahoragaCompanion extends PathAwareEntity {
             return false;
         }
         setTarget(enemy);
-        useWalking(false);
-        getLookControl().lookAt(enemy, 55.0f, 45.0f);
-        if (getBoundingBox().expand(1.7, 0.35, 1.7).intersects(enemy.getBoundingBox()) && canSee(enemy)) {
-            getNavigation().stop();
-            setVelocity(Vec3d.ZERO);
-            if (age >= nextMeleeAge) {
-                nextMeleeAge = age + MELEE_COOLDOWN_TICKS;
-                swingHand(Hand.MAIN_HAND);
-                tryAttack(enemy);
-            }
-        } else {
-            Vec3d offset = enemy.getPos().subtract(getPos());
-            flyTowards(world, enemy, offset, flightStep(offset, 1.0, 0.9));
-        }
+        combat.fight(this, world, player, enemy);
         return true;
     }
 
-    private boolean canDefendAgainst(ServerWorld world, ServerPlayerEntity player, LivingEntity enemy) {
-        boolean direct = enemy != null && enemy == directAttacker && world.getTime() < directThreatUntil
-                && squaredDistanceTo(enemy) <= DEFENSE_RANGE * DEFENSE_RANGE && canHitCommandThrow(enemy);
-        if (enemy == null || !enemy.isAlive() || enemy.getWorld() != world
-                || (!direct && player.squaredDistanceTo(enemy) > DEFENSE_RANGE * DEFENSE_RANGE) || isTeammate(enemy)) {
+    boolean canDefendAgainst(ServerLevel world, ServerPlayer player, LivingEntity enemy) {
+        boolean direct = enemy != null && enemy == directAttacker && world.getGameTime() < directThreatUntil
+                && distanceToSqr(enemy) <= DEFENSE_RANGE * DEFENSE_RANGE;
+        if (enemy == null || !canHitCommandThrow(enemy) || !enemy.isAlive() || enemy.level() != world
+                || (!direct && player.distanceToSqr(enemy) > DEFENSE_RANGE * DEFENSE_RANGE) || isAlliedTo(enemy)) {
             return false;
         }
-        if (enemy instanceof ServerPlayerEntity attacker) {
-            PlayerThreat threat = playerThreats.get(attacker.getUuid());
+        if (enemy instanceof ServerPlayer attacker) {
+            PlayerThreat threat = playerThreats.get(attacker.getUUID());
             return threat != null && threat.retaliating && canThrowAt(player, attacker);
         }
-        return direct || enemy instanceof MobEntity mob && (mob.getTarget() == player || getTarget() == mob);
+        return direct || enemy instanceof Mob mob && (mob.getTarget() == player || mob.getTarget() == this || getTarget() == mob);
     }
 
-    private LivingEntity findThreat(ServerWorld world, ServerPlayerEntity player) {
+    private LivingEntity findThreat(ServerLevel world, ServerPlayer player) {
         LivingEntity nearest = null;
         double closest = Double.POSITIVE_INFINITY;
-        for (MobEntity mob : world.getEntitiesByClass(MobEntity.class, player.getBoundingBox().expand(DEFENSE_RANGE),
-                candidate -> candidate != this && candidate.getTarget() == player
+        for (Mob mob : world.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(DEFENSE_RANGE),
+                candidate -> candidate != this && (candidate.getTarget() == player || candidate.getTarget() == this)
                         && canDefendAgainst(world, player, candidate)
-                        && (candidate.squaredDistanceTo(player) <= 16.0
-                            || candidate.getVelocity().dotProduct(player.getPos().subtract(candidate.getPos())) > 0.01))) {
-            double distance = squaredDistanceTo(mob);
+                        && (candidate.getTarget() == this || candidate.distanceToSqr(player) <= 16.0
+                            || candidate.getDeltaMovement().dot(player.position().subtract(candidate.position())) > 0.01))) {
+            double distance = distanceToSqr(mob);
             if (distance < closest) {
                 nearest = mob;
                 closest = distance;
             }
         }
         for (UUID uuid : playerThreats.keySet()) {
-            if (world.getPlayerByUuid(uuid) instanceof ServerPlayerEntity attacker
-                    && canDefendAgainst(world, player, attacker) && squaredDistanceTo(attacker) < closest) {
+            if (world.getPlayerByUUID(uuid) instanceof ServerPlayer attacker
+                    && canDefendAgainst(world, player, attacker) && distanceToSqr(attacker) < closest) {
                 nearest = attacker;
-                closest = squaredDistanceTo(attacker);
+                closest = distanceToSqr(attacker);
             }
         }
         return nearest;
     }
 
-    private void keepFlightChunkLoaded(ServerWorld world) {
-        ChunkPos current = getChunkPos();
-        if (current.equals(flightTicket) && age % 15 != 0) {
+    private void keepFlightChunkLoaded(ServerLevel world) {
+        ChunkPos current = chunkPosition();
+        if (current.equals(flightTicket) && tickCount % 15 != 0) {
             return;
         }
-        world.getChunkManager().addTicket(FOLLOW_TICKET, current, TICKET_RADIUS, getUuid());
-        if (flightTicket != null && !current.equals(flightTicket)) {
-            world.getChunkManager().removeTicket(FOLLOW_TICKET, flightTicket, TICKET_RADIUS, getUuid());
-        }
+        world.getChunkSource().addTicketWithRadius(MahoragaRitual.FOLLOW_TICKET, current, TICKET_RADIUS);
         flightTicket = current;
     }
 
-    private void checkForTrap(ServerWorld world, ServerPlayerEntity player) {
-        Vec3d position = getPos();
-        boolean stalled = previousPosition != null && position.squaredDistanceTo(previousPosition) < 0.12;
+    private void checkForTrap(ServerLevel world, ServerPlayer player) {
+        Vec3 position = position();
+        boolean stalled = previousPosition != null && position.distanceToSqr(previousPosition) < 0.12;
         previousPosition = position;
         stalledSamples = stalled ? stalledSamples + 1 : 0;
         if (stalledSamples < 2) {
@@ -548,32 +728,32 @@ public final class MahoragaCompanion extends PathAwareEntity {
         }
         if (!trapped) {
             trapped = isBoxedIn(world) && !hasWalkableSideExit(world)
-                    && (squaredDistanceTo(player) < 3.75 * 3.75 || !behavior.recheckEntrance(this, world, player));
+                    && (distanceToSqr(player) < 3.75 * 3.75 || !behavior.recheckEntrance(this, world, player));
         }
         if (!trapped) {
             return;
         }
 
-        Vec3d towardsOwner = player.getPos().subtract(position).normalize();
+        Vec3 towardsOwner = player.position().subtract(position).normalize();
         List<Direction> directions = new ArrayList<>(List.of(Direction.values()));
-        directions.sort(Comparator.comparingDouble(side -> -Vec3d.of(side.getVector()).dotProduct(towardsOwner)));
+        directions.sort(Comparator.comparingDouble(side -> -Vec3.atLowerCornerOf(side.getUnitVec3i()).dot(towardsOwner)));
         // A clear exit wins even if it is on the other side of the enclosure.
         for (Direction side : directions) {
-            Vec3d travel = Vec3d.of(side.getVector()).multiply(MIN_ESCAPE_DISTANCE);
+            Vec3 travel = Vec3.atLowerCornerOf(side.getUnitVec3i()).scale(MIN_ESCAPE_DISTANCE);
             if (canStandAtEnd(world, travel)
                     && !world.getBlockCollisions(this, sweptBox(getBoundingBox(), travel)).iterator().hasNext()) {
                 startEscape(travel);
                 return;
             }
         }
-        if (!world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
+        if (!world.getGameRules().get(GameRules.MOB_GRIEFING)) {
             return;
         }
         for (Direction side : directions) {
-            Vec3d exit = Vec3d.of(side.getVector());
-            double limit = escapeDistanceLimit(side == Direction.DOWN || side == Direction.UP, getHeight(), getWidth());
+            Vec3 exit = Vec3.atLowerCornerOf(side.getUnitVec3i());
+            double limit = escapeDistanceLimit(side == Direction.DOWN || side == Direction.UP, getBbHeight(), getBbWidth());
             for (double distance = MIN_ESCAPE_DISTANCE; distance <= limit; distance += 0.5) {
-                Vec3d travel = exit.multiply(distance);
+                Vec3 travel = exit.scale(distance);
                 if (canStandAtEnd(world, travel) && breakExitBlocks(world, player, travel)) {
                     startEscape(travel);
                     return;
@@ -586,21 +766,21 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return Math.max(5.0, Math.ceil((vertical ? height : width) + 2.0));
     }
 
-    private boolean hasWalkableSideExit(ServerWorld world) {
-        for (Direction side : Direction.Type.HORIZONTAL) {
-            Vec3d travel = Vec3d.of(side.getVector()).multiply(4.5);
+    private boolean hasWalkableSideExit(ServerLevel world) {
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            Vec3 travel = Vec3.atLowerCornerOf(side.getUnitVec3i()).scale(4.5);
             if (canStandAtEnd(world, travel)
-                    && CompanionBehavior.ownerCanWalkTo(world, getBlockPos(), getBoundingBox().offset(travel))) {
+                    && CompanionBehavior.ownerCanWalkTo(world, blockPosition(), getBoundingBox().move(travel))) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean isBoxedIn(ServerWorld world) {
-        Box standardBody = getType().getDimensions().getBoxAt(getPos());
+    private boolean isBoxedIn(ServerLevel world) {
+        AABB standardBody = getType().getDimensions().makeBoundingBox(position());
         int blockedSides = 0;
-        for (Direction side : Direction.Type.HORIZONTAL) {
+        for (Direction side : Direction.Plane.HORIZONTAL) {
             if (blockedDirection(world, standardBody, side)) {
                 blockedSides++;
             }
@@ -608,35 +788,35 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return blockedSides == 4 || (blockedSides >= 3 && blockedDirection(world, standardBody, Direction.UP));
     }
 
-    private boolean blockedDirection(ServerWorld world, Box body, Direction side) {
-        double distance = 2.5 + (getWidth() - getType().getDimensions().width) * 0.5;
-        Box sample = sweptBox(body, Vec3d.of(side.getVector()).multiply(distance));
+    private boolean blockedDirection(ServerLevel world, AABB body, Direction side) {
+        double distance = 2.5 + (getBbWidth() - getType().getDimensions().width()) * 0.5;
+        AABB sample = sweptBox(body, Vec3.atLowerCornerOf(side.getUnitVec3i()).scale(distance));
         return world.getBlockCollisions(this, sample).iterator().hasNext();
     }
 
-    private static Box sweptBox(Box body, Vec3d travel) {
-        return body.contract(COLLISION_EPSILON).stretch(travel);
+    private static AABB sweptBox(AABB body, Vec3 travel) {
+        return body.deflate(COLLISION_EPSILON).expandTowards(travel);
     }
 
-    private boolean canStandAtEnd(ServerWorld world, Vec3d travel) {
-        Box end = getBoundingBox().offset(travel);
-        return end.minY >= world.getBottomY() && end.maxY < world.getTopY()
-                && world.getWorldBorder().contains(end)
-                && !world.getBlockCollisions(this, end.contract(COLLISION_EPSILON)).iterator().hasNext();
+    private boolean canStandAtEnd(ServerLevel world, Vec3 travel) {
+        AABB end = getBoundingBox().move(travel);
+        return end.minY >= world.getMinY() && end.maxY < world.getMaxY()
+                && world.getWorldBorder().isWithinBounds(end)
+                && !world.getBlockCollisions(this, end.deflate(COLLISION_EPSILON)).iterator().hasNext();
     }
 
-    private void startEscape(Vec3d travel) {
-        escapeTarget = getPos().add(travel);
-        escapeUntil = age + 15 + MathHelper.ceil(travel.length() * 3.0);
+    private void startEscape(Vec3 travel) {
+        escapeTarget = position().add(travel);
+        escapeUntil = tickCount + 15 + Mth.ceil(travel.length() * 3.0);
     }
 
-    private boolean continueEscape(ServerWorld world) {
+    private boolean continueEscape(ServerLevel world) {
         if (escapeTarget == null) {
             return false;
         }
-        Vec3d offset = escapeTarget.subtract(getPos());
+        Vec3 offset = escapeTarget.subtract(position());
         double remaining = offset.length();
-        if (remaining <= 0.20 || age >= escapeUntil) {
+        if (remaining <= 0.20 || tickCount >= escapeUntil) {
             escapeTarget = null;
             if (remaining <= 0.20) {
                 trapped = false;
@@ -644,25 +824,25 @@ public final class MahoragaCompanion extends PathAwareEntity {
             }
             return false;
         }
-        Vec3d step = offset.multiply(Math.min(remaining, 0.95) / remaining);
+        Vec3 step = offset.scale(Math.min(remaining, 0.95) / remaining);
         if (world.getBlockCollisions(this, sweptBox(getBoundingBox(), step)).iterator().hasNext()) {
             escapeTarget = null;
             return false;
         }
         getNavigation().stop();
-        useWalking(false);
+        useWalking(offset.y <= 5.05);
         behavior.interrupt(this, world);
-        setVelocity(step);
+        setDeltaMovement(step);
         return true;
     }
 
-    private boolean breakExitBlocks(ServerWorld world, ServerPlayerEntity player, Vec3d travel) {
-        Box corridor = sweptBox(getBoundingBox(), travel);
+    private boolean breakExitBlocks(ServerLevel world, ServerPlayer player, Vec3 travel) {
+        AABB corridor = sweptBox(getBoundingBox(), travel);
         List<BlockPos> obstructions = MahoragaTerrain.obstructions(world, this, corridor);
         if (obstructions.stream().anyMatch(pos -> !canBreakExitBlock(world, player, pos, world.getBlockState(pos)))) {
             return false;
         }
-        obstructions.sort(Comparator.comparingInt(BlockPos::getY).reversed());
+        obstructions.sort(Comparator.comparingInt((BlockPos pos) -> pos.getY()).reversed());
         List<ItemStack> removed = new ArrayList<>();
         for (BlockPos pos : obstructions) {
             BlockState state = world.getBlockState(pos);
@@ -676,49 +856,50 @@ public final class MahoragaCompanion extends PathAwareEntity {
         return !world.getBlockCollisions(this, corridor).iterator().hasNext();
     }
 
-    private boolean canBreakExitBlock(ServerWorld world, ServerPlayerEntity player, BlockPos pos, BlockState state) {
+    private boolean canBreakExitBlock(ServerLevel world, ServerPlayer player, BlockPos pos, BlockState state) {
         return state.getBlock().asItem() != Items.AIR && MahoragaTerrain.canBreak(world, player, pos, state);
     }
 
-    boolean canThrowAt(ServerPlayerEntity player) {
-        if (!(getWorld() instanceof ServerWorld world)) {
+    boolean canThrowAt(ServerPlayer player) {
+        if (!(level() instanceof ServerLevel world)) {
             return false;
         }
-        ServerPlayerEntity playerOwner = findOwner(world);
+        ServerPlayer playerOwner = findOwner(world);
         return playerOwner != null && canThrowAt(playerOwner, player);
     }
 
-    static boolean canThrowAt(ServerPlayerEntity playerOwner, ServerPlayerEntity player) {
+    static boolean canThrowAt(ServerPlayer playerOwner, ServerPlayer player) {
         return player != playerOwner && player.isAlive() && !player.isSpectator() && !player.isCreative()
-                && playerOwner.shouldDamagePlayer(player);
+                && playerOwner.canHarmPlayer(player);
     }
 
-    private void releaseBlocks(ServerWorld world, ServerPlayerEntity playerOwner, List<ItemStack> blocks, Vec3d exit) {
-        ServerPlayerEntity target = null;
+    private void releaseBlocks(ServerLevel world, ServerPlayer playerOwner, List<ItemStack> blocks, Vec3 exit) {
+        ServerPlayer target = null;
         double closest = THROW_RANGE * THROW_RANGE;
-        for (ServerPlayerEntity player : world.getPlayers()) {
-            double distance = squaredDistanceTo(player);
+        for (ServerPlayer player : world.players()) {
+            double distance = distanceToSqr(player);
             if (distance <= closest && canThrowAt(playerOwner, player)) {
                 target = player;
                 closest = distance;
             }
         }
-        Vec3d origin = new Vec3d(getX(), getBodyY(0.52), getZ());
+        gesture(target == null ? MahoragaBossEntity.Motion.DIG : MahoragaBossEntity.Motion.THROW, 9);
+        Vec3 origin = new Vec3(getX(), getY(0.52), getZ());
         for (ItemStack block : blocks) {
             if (target == null) {
                 dropBlock(world, origin, block, exit);
                 continue;
             }
-            MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world);
+            MahoragaThrownBlock projectile = MahoragaRitual.THROWN_BLOCK.create(world, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
             if (projectile != null) {
                 double dx = target.getX() - origin.x;
                 double dz = target.getZ() - origin.z;
-                double dy = target.getBodyY(0.52) - origin.y + Math.hypot(dx, dz) * 0.15;
+                double dy = target.getY(0.52) - origin.y + Math.hypot(dx, dz) * 0.15;
                 projectile.setOwner(this);
                 projectile.setItem(block);
-                projectile.setPosition(origin);
-                projectile.setVelocity(dx, dy, dz, 1.55f, 1.0f);
-                if (world.spawnEntity(projectile)) {
+                projectile.setPos(origin);
+                projectile.shoot(dx, dy, dz, 1.55f, 1.0f);
+                if (world.addFreshEntity(projectile)) {
                     continue;
                 }
             }
@@ -726,30 +907,30 @@ public final class MahoragaCompanion extends PathAwareEntity {
         }
     }
 
-    private void dropBlock(ServerWorld world, Vec3d origin, ItemStack block, Vec3d exit) {
+    private void dropBlock(ServerLevel world, Vec3 origin, ItemStack block, Vec3 exit) {
         ItemEntity dropped = new ItemEntity(world, origin.x, origin.y, origin.z, block,
                 exit.x * 0.20, 0.16, exit.z * 0.20);
-        dropped.setToDefaultPickupDelay();
-        world.spawnEntity(dropped);
+        dropped.setDefaultPickUpDelay();
+        world.addFreshEntity(dropped);
     }
 
-    boolean positionNear(ServerWorld world, ServerPlayerEntity player) {
-        Direction side = player.getHorizontalFacing().getOpposite();
-        for (int i = 0; i < 4; i++, side = side.rotateYClockwise()) {
-            BlockPos base = player.getBlockPos().offset(side, 3);
+    boolean positionNear(ServerLevel world, ServerPlayer player) {
+        Direction side = player.getDirection().getOpposite();
+        for (int i = 0; i < 4; i++, side = side.getClockWise()) {
+            BlockPos base = player.blockPosition().relative(side, 3);
             for (int dy = 0; dy <= 2; dy++) {
-                BlockPos feet = base.add(0, dy == 2 ? -1 : dy, 0);
-                BlockPos floor = feet.down();
-                if (!world.isInBuildLimit(feet) || !world.getWorldBorder().contains(feet)
-                        || !world.getBlockState(floor).isSideSolidFullSquare(world, floor, Direction.UP)) {
+                BlockPos feet = base.offset(0, dy == 2 ? -1 : dy, 0);
+                BlockPos floor = feet.below();
+                if (!world.isInWorldBounds(feet) || !world.getWorldBorder().isWithinBounds(feet)
+                        || !world.getBlockState(floor).isFaceSturdy(world, floor, Direction.UP)) {
                     continue;
                 }
-                Vec3d position = Vec3d.ofBottomCenter(feet);
-                var box = getBoundingBox().offset(position.subtract(getPos()));
-                if (box.maxY < world.getTopY() && world.getWorldBorder().contains(box)
-                        && world.isSpaceEmpty(this, box) && world.getOtherEntities(this, box,
-                        entity -> entity.isAlive() && entity.isCollidable()).isEmpty()) {
-                    refreshPositionAndAngles(position.x, position.y, position.z, player.getYaw(), 0.0f);
+                Vec3 position = Vec3.atBottomCenterOf(feet);
+                var box = getBoundingBox().move(position.subtract(position()));
+                if (box.maxY < world.getMaxY() && world.getWorldBorder().isWithinBounds(box)
+                        && world.noCollision(this, box) && world.getEntities(this, box,
+                        entity -> entity.isAlive() && entity.canBeCollidedWith(this)).isEmpty()) {
+                    snapTo(position.x, position.y, position.z, player.getYRot(), 0.0f);
                     return true;
                 }
             }
@@ -758,42 +939,47 @@ public final class MahoragaCompanion extends PathAwareEntity {
     }
 
     void showSummon() {
-        if (getWorld() instanceof ServerWorld world) {
-            world.spawnParticles(ParticleTypes.SOUL, getX(), getY() + 0.65, getZ(),
+        gesture(MahoragaBossEntity.Motion.EMERGE, 13);
+        if (level() instanceof ServerLevel world) {
+            world.sendParticles(ParticleTypes.SOUL, getX(), getY() + 0.65, getZ(),
                     30, 0.50, 0.65, 0.50, 0.04);
-            world.playSound(null, getX(), getY(), getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,
-                    SoundCategory.NEUTRAL, 1.0f, 0.75f);
+            world.playSound(null, getX(), getY(), getZ(), SoundEvents.AMETHYST_BLOCK_CHIME,
+                    SoundSource.NEUTRAL, 1.0f, 0.75f);
         }
     }
 
+    void hide() {
+        combat.cancel(this);
+        hidingUntil = tickCount + 12;
+        getNavigation().stop();
+        gesture(MahoragaBossEntity.Motion.HIDE, 12);
+    }
+
     void goToShadow() {
-        if (!isRemoved() && getWorld() instanceof ServerWorld world) {
-            world.spawnParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 0.65, getZ(),
+        if (!isRemoved() && level() instanceof ServerLevel world) {
+            world.sendParticles(ParticleTypes.LARGE_SMOKE, getX(), getY() + 0.65, getZ(),
                     26, 0.50, 0.65, 0.50, 0.04);
             discard();
         }
     }
 
     @Override
-    public boolean canUsePortals() {
+    public boolean canTeleport(Level from, Level to) {
         return false;
     }
 
     @Override
-    public boolean handleFallDamage(float fallDistance, float damageMultiplier, DamageSource source) {
+    public boolean causeFallDamage(double fallDistance, float damageMultiplier, DamageSource source) {
         return false;
     }
 
     @Override
     public void remove(RemovalReason reason) {
-        if (owner != null && getWorld() instanceof ServerWorld world) {
+        if (owner != null && level() instanceof ServerLevel world) {
             blockThrow.cancelIfActive(findOwner(world));
             behavior.interrupt(this, world);
             behavior.dropCarriedItems(this, world);
-            if (flightTicket != null) {
-                world.getChunkManager().removeTicket(FOLLOW_TICKET, flightTicket, TICKET_RADIUS, getUuid());
-                flightTicket = null;
-            }
+            flightTicket = null;
             CompanionShadows.get(world).clearActive(owner, this);
         }
         super.remove(reason);

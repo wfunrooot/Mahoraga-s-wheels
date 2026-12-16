@@ -1,19 +1,17 @@
 package com.example.mahoragaswheels.client;
 
-import net.minecraft.client.model.ModelPart;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.util.math.MatrixStack;
 import org.joml.Vector3f;
-
+import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.model.geom.ModelPart;
 
 /** Flat-shaded armour, anatomy and drapery attached to the animated vanilla skeleton. */
 final class MahoragaGeometry {
     private static final int IVORY = 0, LINEN = 1, BELT = 2, GOLD = 3, STEEL = 4;
     private static final int BONE = 5, SHADE = 7, HEM = 8, EDGE = 9;
     private final List<Surface> surfaces = new ArrayList<>();
-    private final Vector3f transformed = new Vector3f();
+    private final Surface necklace;
 
     MahoragaGeometry(ModelPart root) {
         ModelPart rig = root.getChild("rig");
@@ -23,13 +21,17 @@ final class MahoragaGeometry {
         Surface mask = attach(root, rig, torso, head);
         trunk(body);
         head(mask);
+        necklace = attach(root, rig, torso);
+        chestOrnament(necklace);
+        occipitalTail(attach(root, rig, torso, head, head.getChild("occipital_tail")));
         for (int side : new int[]{-1, 1}) {
             String name = side < 0 ? "right" : "left";
             ModelPart arm = torso.getChild(name + "_arm");
             ModelPart leg = rig.getChild(name + "_leg");
             ModelPart wing = torso.getChild(name + "_wing");
             chest(body, side);
-            temple(mask, side);
+            faceWing(attach(root, rig, torso, head, head.getChild(name + "_upper_face_wing")), side, true);
+            faceWing(attach(root, rig, torso, head, head.getChild(name + "_lower_face_wing")), side, false);
             arm(attach(root, rig, torso, arm), attach(root, rig, torso, arm, arm.getChild("elbow")), side);
             leg(attach(root, rig, leg), attach(root, rig, leg, leg.getChild("knee")), side);
             wing(attach(root, rig, torso, wing), attach(root, rig, torso, wing, wing.getChild("tip")), side);
@@ -97,11 +99,149 @@ final class MahoragaGeometry {
         }
     }
 
-    private static void temple(Surface surface, int side) {
-        // Three rigid, swept vanes at eye height. A gap at each tip keeps the fan legible at distance.
-        plume(surface, side, 1.60, -1.52, -1.20, 8.11, -4.36, 0.29, 1.38, BONE);
-        plume(surface, side, 1.70, -0.82, -0.96, 7.75, -2.50, 0.47, 1.22, IVORY);
-        plume(surface, side, 1.64, -0.35, -0.63, 6.35, -1.02, 0.76, 0.98, IVORY);
+    private static void faceWing(Surface surface, int side, boolean upper) {
+        double span = upper ? 1 : 0.87;
+        double arch = upper ? 1 : 0.60;
+        // The elbow crests above the eye. The long primaries sweep back from it in a fan.
+        tube(surface, BONE, false, new Vector3f(0, 0, 1),
+                node(0, 0, 0, 0.20), node(side * 0.72, -0.48 * arch, -0.04, 0.38),
+                node(side * 1.55, -1.85 * arch, 0.10, 0.41),
+                node(side * 2.26, -2.90 * arch, 0.25, 0.35),
+                node(side * 2.62, -3.03 * arch, 0.38, 0.30),
+                node(side * 3.70 * span, -2.86 * arch, 0.63, 0.22));
+        for (int i = 0; i < 5; i++) {
+            double x = (2.43 - i * 0.27) * span;
+            double y = (-2.96 + i * 0.37) * arch;
+            double tipY = -2.01 + i * 0.34 + (upper ? 0 : 1.62);
+            faceFeather(surface, side, x, y, 0.36 - i * 0.08,
+                    (7.52 - i * 0.68) * span, tipY, 2.42 - i * 0.19,
+                    0.94 - i * 0.06, i == 0 ? BONE : IVORY);
+        }
+        for (int i = 0; i < 3; i++) {
+            faceFeather(surface, side, 2.26 - i * 0.40, (-2.60 + i * 0.68) * arch, -0.02 - i * 0.10,
+                    (4.72 - i * 0.68) * span, (-1.84 + i * 0.55) * arch + (upper ? 0 : 0.64),
+                    0.71 - i * 0.16, 0.79, BONE);
+        }
+    }
+
+    private static void faceFeather(Surface surface, int side, double x0, double y0, double z0,
+                                    double x1, double y1, double z1, double width, int material) {
+        double[] positions = {0, 0.29, 0.62, 0.86, 1};
+        double[] breadth = {0.25, 1, 0.85, 0.46, 0.035};
+        Point[] previous = null;
+        for (int i = 0; i < positions.length; i++) {
+            double t = positions[i], half = breadth[i] * width * 0.5;
+            double x = x0 + (x1 - x0) * t;
+            double y = y0 + (y1 - y0) * t + 0.4 * Math.sin(Math.PI * t);
+            double z = z0 + (z1 - z0) * t, depth = breadth[i] * 0.24;
+            Point[] edge = {point(side * x, y - half, z), point(side * x, y, z - depth),
+                    point(side * x, y + half, z), point(side * x, y, z + depth)};
+            if (previous != null) {
+                for (int j = 0; j < 4; j++) {
+                    int k = (j + 1) % 4;
+                    surface.mirroredFace(side, material, previous[j], previous[k], edge[k], edge[j]);
+                }
+            } else {
+                surface.mirroredFace(side, material, edge[3], edge[2], edge[1], edge[0]);
+            }
+            previous = edge;
+        }
+        surface.mirroredFace(side, material, previous[0], previous[1], previous[2], previous[3]);
+    }
+
+    private static void occipitalTail(Surface surface) {
+        tube(surface, IVORY, false, new Vector3f(1, 0, 0),
+                node(0, 0, -0.4, 0.67), node(0, -0.28, 1.05, 0.91),
+                node(-0.15, -0.61, 2.55, 0.80), node(-0.20, -0.52, 4.15, 0.69),
+                node(0.10, -0.12, 5.75, 0.60), node(0.77, 0.19, 7.20, 0.48),
+                node(1.62, 0.03, 8.63, 0.37), node(2.16, -0.79, 9.79, 0.26),
+                node(2.17, -1.85, 10.36, 0.16), node(1.70, -2.76, 10.40, 0.08),
+                node(1.19, -3.16, 10.22, 0.025));
+    }
+
+    private static void chestOrnament(Surface surface) {
+        Vector3f front = new Vector3f(0, 0, 1);
+        tube(surface, STEEL, true, front,
+                jewel(-1.32, -13.56, 0.19), jewel(-0.83, -13.84, 0.19), jewel(0, -13.62, 0.19),
+                jewel(0.83, -13.84, 0.19), jewel(1.32, -13.56, 0.19), jewel(0.98, -12.78, 0.20),
+                jewel(0, -12.58, 0.20), jewel(-0.98, -12.78, 0.20));
+        tassel(surface, 0, -12.48, 0, 1.55);
+        for (int side : new int[]{-1, 1}) {
+            necklaceLink(surface, side, 1.67, -13.66, 0.45, 0.43, 8);
+            necklaceLink(surface, side, 2.92, -14.00, 0.92, 0.44, 6);
+            necklaceLink(surface, side, 4.22, -14.38, 0.44, 0.42, 8);
+            tassel(surface, side * 1.70, -13.27, side * 0.35, 1.13);
+            tassel(surface, side * 4.25, -13.98, side * 0.42, 1.15);
+            // Return the fine chain over each clavicle to the nape.
+            tube(surface, STEEL, false, new Vector3f(0, 1, 0),
+                    jewel(side * 4.50, -14.52, 0.12), node(side * 4.60, -14.83, -2.05, 0.12),
+                    node(side * 3.65, -15.25, -0.48, 0.12), node(side * 2.52, -15.68, 0.85, 0.12),
+                    node(side * 1.68, -15.90, 1.48, 0.12), node(0, -15.96, 1.51, 0.12));
+        }
+    }
+
+    private static void necklaceLink(Surface surface, int side, double x, double y,
+                                     double rx, double ry, int sides) {
+        Node[] loop = new Node[sides];
+        for (int i = 0; i < sides; i++) {
+            double angle = 2 * Math.PI * i / sides;
+            double dx = rx * Math.cos(angle);
+            loop[i] = jewel(side * (x + dx), y + ry * Math.sin(angle) - 0.26 * dx, 0.16);
+        }
+        tube(surface, STEEL, true, new Vector3f(0, 0, 1), loop);
+    }
+
+    private static Node jewel(double x, double y, double radius) {
+        double z = -3.23 - 0.25 * (y + 14.9) - 0.62 * Math.min(1, Math.abs(x) / 2.7)
+                + 0.36 * Math.max(0, Math.abs(x) - 3.4);
+        return node(x, y, z, radius);
+    }
+
+    private static void tassel(Surface surface, double x, double y, double drift, double length) {
+        Point top = jewel(x, y, 0).center, tip = jewel(x + drift, y + length, 0).center;
+        surface.loft(STEEL, ring(top.y - 0.13, top.x, top.z, 0.16, 0.14),
+                ring(top.y + 0.28, top.x, top.z - 0.10, 0.20, 0.16),
+                ring(tip.y - 0.20, tip.x, tip.z - 0.14, 0.35, 0.20),
+                ring(tip.y, tip.x, tip.z - 0.16, 0.27, 0.16));
+    }
+
+    private record Node(Point center, float radius) {}
+
+    private static Node node(double x, double y, double z, double radius) {
+        return new Node(point(x, y, z), (float) radius);
+    }
+
+    /** Bevelled tube along an open spine or a closed chain link, built once in the bind pose. */
+    private static void tube(Surface surface, int material, boolean closed, Vector3f reference, Node... nodes) {
+        Point[][] rings = new Point[nodes.length][6];
+        for (int i = 0; i < nodes.length; i++) {
+            Point before = nodes[i == 0 ? (closed ? nodes.length - 1 : 0) : i - 1].center;
+            Point after = nodes[i + 1 == nodes.length ? (closed ? 0 : i) : i + 1].center;
+            Vector3f along = new Vector3f(after.x - before.x, after.y - before.y, after.z - before.z).normalize();
+            Vector3f u = along.cross(reference, new Vector3f()).normalize();
+            Vector3f v = along.cross(u, new Vector3f());
+            Node node = nodes[i];
+            for (int j = 0; j < 6; j++) {
+                double angle = Math.PI * j / 3, a = node.radius * Math.cos(angle), b = node.radius * Math.sin(angle);
+                rings[i][j] = point(node.center.x + a*u.x + b*v.x, node.center.y + a*u.y + b*v.y,
+                        node.center.z + a*u.z + b*v.z);
+            }
+        }
+        int segments = closed ? nodes.length : nodes.length - 1;
+        for (int i = 0; i < segments; i++) {
+            Point[] a = rings[i], b = rings[(i + 1) % nodes.length];
+            for (int j = 0; j < 6; j++) {
+                int k = (j + 1) % 6;
+                surface.face(material, a[j], a[k], b[k], b[j]);
+            }
+        }
+        if (!closed) {
+            Point[] a = rings[0], b = rings[nodes.length - 1];
+            for (int j = 1; j <= 3; j += 2) {
+                surface.face(material, a[0], a[j + 2], a[j + 1], a[j]);
+                surface.face(material, b[0], b[j], b[j + 1], b[j + 2]);
+            }
+        }
     }
 
     private static void arm(Surface upper, Surface fore, int side) {
@@ -288,12 +428,12 @@ final class MahoragaGeometry {
             this.bones = bones;
         }
 
-        boolean applyPose(MatrixStack matrices) {
+        boolean applyPose(PoseStack matrices) {
             for (ModelPart bone : bones) {
                 if (!bone.visible) return false;
-                bone.rotate(matrices);
+                bone.translateAndRotate(matrices);
             }
-            return !bones[bones.length - 1].hidden;
+            return !bones[bones.length - 1].skipDraw;
         }
 
         void loft(int material, Ring... rings) {
@@ -342,26 +482,31 @@ final class MahoragaGeometry {
         }
     }
 
-    void render(MatrixStack matrices, VertexConsumer target, int light, int overlay,
-                float red, float green, float blue, float alpha) {
+    void submit(PoseStack matrices, net.minecraft.client.renderer.SubmitNodeCollector collector,
+                int light, int overlay, boolean goldNecklace) {
         for (Surface surface : surfaces) {
-            matrices.push();
+            matrices.pushPose();
             if (surface.applyPose(matrices)) {
-                var transform = matrices.peek();
-                for (Quad quad : surface.quads) {
-                    transform.getNormalMatrix().transform(quad.nx, quad.ny, quad.nz, transformed);
-                    float nx = transformed.x, ny = transformed.y, nz = transformed.z;
-                    for (int i = 0; i < 4; i++) {
-                        Point corner = quad.vertices[i];
-                        transform.getPositionMatrix().transformPosition(corner.x / 16, corner.y / 16, corner.z / 16, transformed);
-                        float u = quad.u + (i >= 2 ? quad.du : 0);
-                        float v = quad.v + (i == 1 || i == 2 ? quad.dv : 0);
-                        target.vertex(transformed.x, transformed.y, transformed.z, red, green, blue, alpha,
-                                u, v, overlay, light, nx, ny, nz);
+                collector.submitCustomGeometry(matrices, net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(MahoragaBossRenderer.TEXTURE), (transform, target) -> {
+                    Vector3f transformed = new Vector3f();
+                    boolean gold = surface == necklace && goldNecklace;
+                    float shiftU = gold ? ((GOLD % 4) - (STEEL % 4)) / 4f : 0;
+                    float shiftV = gold ? ((GOLD / 4) - (STEEL / 4)) / 4f : 0;
+                    for (Quad quad : surface.quads) {
+                        transform.normal().transform(quad.nx, quad.ny, quad.nz, transformed);
+                        float nx = transformed.x, ny = transformed.y, nz = transformed.z;
+                        for (int i = 0; i < 4; i++) {
+                            Point corner = quad.vertices[i];
+                            transform.pose().transformPosition(corner.x / 16, corner.y / 16, corner.z / 16, transformed);
+                            float u = quad.u + shiftU + (i >= 2 ? quad.du : 0);
+                            float v = quad.v + shiftV + (i == 1 || i == 2 ? quad.dv : 0);
+                            target.addVertex(transformed.x, transformed.y, transformed.z, 0xFFFFFFFF,
+                                    u, v, overlay, light, nx, ny, nz);
+                        }
                     }
-                }
+                });
             }
-            matrices.pop();
+            matrices.popPose();
         }
     }
 }
