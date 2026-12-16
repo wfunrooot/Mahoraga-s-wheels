@@ -1,22 +1,20 @@
 package com.example.mahoragaswheels.boss;
 
+import com.example.mahoragaswheels.WheelPacket;
 import com.example.mahoragaswheels.DamageCategory;
 import com.example.mahoragaswheels.MahoragasConfig;
-import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.entity.damage.DamageSource;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.MathHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.damagesource.DamageSource;
 
 public final class CompanionAdaptation {
-    public static final Identifier REQUEST = new Identifier(MahoragasWheels.MOD_ID, "companion_request");
-    public static final Identifier SYNC = new Identifier(MahoragasWheels.MOD_ID, "companion_sync");
-    public static final Identifier STAGE = new Identifier(MahoragasWheels.MOD_ID, "companion_stage");
-    public static final Identifier HEIGHT = new Identifier(MahoragasWheels.MOD_ID, "companion_height");
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> REQUEST = WheelPacket.channel("companion_request", false);
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> SYNC = WheelPacket.channel("companion_sync", true);
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> STAGE = WheelPacket.channel("companion_stage", false);
+    public static final net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<WheelPacket> HEIGHT = WheelPacket.channel("companion_height", false);
     public static final int MIN_HEIGHT = 25;
     public static final int MAX_HEIGHT = 60;
     public static final int HEIGHT_STEP = 5;
@@ -80,7 +78,7 @@ public final class CompanionAdaptation {
     }
 
     void setActive(int branchIndex, int target) {
-        active[branchIndex] = MathHelper.clamp(target, 0, reached[branchIndex]);
+        active[branchIndex] = Math.clamp(target, 0, reached[branchIndex]);
     }
 
     static boolean hasBranch(int branchIndex) {
@@ -108,6 +106,26 @@ public final class CompanionAdaptation {
         return true;
     }
 
+    void completeAllBranches() {
+        java.util.Arrays.fill(reached, WheelData.MAX_STAGE);
+        java.util.Arrays.fill(active, WheelData.MAX_STAGE);
+        java.util.Arrays.fill(progress, 0.0f);
+    }
+
+    int wheelTurns() {
+        int turns = 0;
+        for (int stage : reached) {
+            turns += stage == WheelData.MAX_STAGE ? 2 * WheelData.MAIN_STAGES : stage;
+        }
+        return turns;
+    }
+
+    boolean hasGoldNecklace() {
+        int total = 0;
+        for (int stage : reached) total += stage;
+        return total >= 31;
+    }
+
     long nextWorldSlash() {
         return nextWorldSlash;
     }
@@ -121,13 +139,13 @@ public final class CompanionAdaptation {
         return Float.isFinite(configured) ? Math.max(0.01f, configured) : Float.MAX_VALUE;
     }
 
-    NbtCompound write() {
-        var nbt = new NbtCompound();
+    CompoundTag write() {
+        var nbt = new CompoundTag();
         nbt.putInt("Height", height);
         nbt.putLong("NextWorldSlash", nextWorldSlash);
         for (Branch branch : BRANCHES) {
             int i = branch.ordinal();
-            var entry = new NbtCompound();
+            var entry = new CompoundTag();
             entry.putInt("Reached", reached[i]);
             entry.putInt("Active", active[i]);
             entry.putFloat("Progress", progress[i]);
@@ -136,25 +154,25 @@ public final class CompanionAdaptation {
         return nbt;
     }
 
-    static CompanionAdaptation read(NbtCompound nbt) {
+    static CompanionAdaptation read(CompoundTag nbt) {
         var profile = new CompanionAdaptation();
-        profile.nextWorldSlash = Math.max(0L, nbt.getLong("NextWorldSlash"));
-        int storedHeight = nbt.getInt("Height");
+        profile.nextWorldSlash = Math.max(0L, nbt.getLongOr("NextWorldSlash", 0L));
+        int storedHeight = nbt.getIntOr("Height", 0);
         if (validHeight(storedHeight)) {
             profile.height = storedHeight;
         }
         for (Branch branch : BRANCHES) {
             int i = branch.ordinal();
-            var entry = nbt.getCompound(branch.name());
-            profile.reached[i] = MathHelper.clamp(entry.getInt("Reached"), 0, WheelData.MAX_STAGE);
-            profile.active[i] = MathHelper.clamp(entry.getInt("Active"), 0, profile.reached[i]);
-            float progress = entry.getFloat("Progress");
+            var entry = nbt.getCompoundOrEmpty(branch.name());
+            profile.reached[i] = Math.clamp(entry.getIntOr("Reached", 0), 0, WheelData.MAX_STAGE);
+            profile.active[i] = Math.clamp(entry.getIntOr("Active", 0), 0, profile.reached[i]);
+            float progress = entry.getFloatOr("Progress", 0f);
             profile.progress[i] = Float.isFinite(progress) ? Math.max(0.0f, progress) : 0.0f;
         }
         return profile;
     }
 
-    void writeView(PacketByteBuf buf, MahoragasConfig config) {
+    void writeView(FriendlyByteBuf buf, MahoragasConfig config) {
         buf.writeByte(height);
         for (Branch branch : BRANCHES) {
             int i = branch.ordinal();
@@ -165,7 +183,7 @@ public final class CompanionAdaptation {
         }
     }
 
-    public static View readView(PacketByteBuf buf) {
+    public static View readView(FriendlyByteBuf buf) {
         boolean unlocked = buf.readBoolean();
         boolean blocked = buf.readBoolean();
         if (!unlocked) {

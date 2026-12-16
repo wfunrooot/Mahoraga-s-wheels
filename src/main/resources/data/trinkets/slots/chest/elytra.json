@@ -1,8 +1,12 @@
 {
-  "icon": "mahoragas_wheels:gui/slots/elytra",
+  "icon": "mahoragas_wheels:container/slots/elytra",
   "order": 5,
   "amount": 1,
-  "validator_predicates": ["trinkets:tag"],
-  "quick_move_predicates": ["trinkets:tag"],
+  "validator_predicates": [
+    "trinkets:default"
+  ],
+  "quick_move_predicates": [
+    "trinkets:default"
+  ],
   "drop_rule": "default"
 }

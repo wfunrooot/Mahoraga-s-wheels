@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:smithing_transform",
+  "template": "minecraft:netherite_upgrade_smithing_template",
+  "base": "minecraft:netherite_block",
+  "addition": "minecraft:gold_ingot",
+  "result": {
+    "count": 1,
+    "id": "mahoragas_wheels:dharma_wheel_orb"
+  }
+}

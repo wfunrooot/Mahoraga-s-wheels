@@ -1,18 +1,9 @@
 package com.example.mahoragaswheels;
 
-import com.google.common.collect.Maps;
-import com.google.common.collect.Multimap;
-import com.google.common.collect.Multimaps;
-import dev.emi.trinkets.api.SlotAttributes;
-import java.util.ArrayList;
-import java.util.Map;
-import java.util.UUID;
-import java.util.WeakHashMap;
-import net.minecraft.entity.attribute.EntityAttribute;
-import net.minecraft.entity.attribute.EntityAttributeModifier;
-import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.player.Inventory;
 
 /**
  * Скрывает слот колеса, пока у игрока нет колеса: ни в инвентаре, ни в слоте, ни на курсоре.
@@ -21,56 +12,45 @@ import net.minecraft.server.network.ServerPlayerEntity;
  */
 public final class WheelSlotVisibility {
     private static final String SLOT = "head/mahoraga_wheel";
-    private static final UUID HIDE_ID = UUID.fromString("5c1f0a10-7b3e-4b8e-9a53-3c9d8a5b7e11");
-    private static final Map<ServerPlayerEntity, Boolean> HIDDEN = new WeakHashMap<>();
+    private static final net.minecraft.resources.Identifier HIDE_ID =
+            net.minecraft.resources.Identifier.fromNamespaceAndPath(MahoragasWheels.MOD_ID, "hide_wheel_slot");
+    private static final AttributeModifier HIDE = new AttributeModifier(HIDE_ID, -1.0, AttributeModifier.Operation.ADD_VALUE);
     private static boolean broken = false;
 
     private WheelSlotVisibility() {}
 
     public static void tick(MinecraftServer server) {
-        if (broken || server.getTicks() % 5 != 0) {
+        if (broken || server.getTickCount() % 5 != 0) {
             return;
         }
-        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             update(player);
         }
     }
 
-    private static boolean hasWheelAnywhere(ServerPlayerEntity player) {
+    private static boolean hasWheelAnywhere(ServerPlayer player) {
         if (WheelManager.findWheel(player) != null) {
             return true;
         }
-        PlayerInventory inv = player.getInventory();
-        for (int i = 0; i < inv.size(); i++) {
-            if (inv.getStack(i).isOf(MahoragasWheels.WHEEL)) {
+        Inventory inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            if (inv.getItem(i).is(MahoragasWheels.WHEEL)) {
                 return true;
             }
         }
         // Колесо «в руке» курсора, пока его переносят по окну инвентаря
-        return player.currentScreenHandler != null
-                && player.currentScreenHandler.getCursorStack().isOf(MahoragasWheels.WHEEL);
+        return player.containerMenu != null
+                && player.containerMenu.getCarried().is(MahoragasWheels.WHEEL);
     }
 
-    private static Multimap<EntityAttribute, EntityAttributeModifier> modifier() {
-        Multimap<EntityAttribute, EntityAttributeModifier> map =
-                Multimaps.newMultimap(Maps.newLinkedHashMap(), ArrayList::new);
-        SlotAttributes.addSlotModifier(map, SLOT, HIDE_ID, -1.0, EntityAttributeModifier.Operation.ADDITION);
-        return map;
-    }
-
-    private static void update(ServerPlayerEntity player) {
+    private static void update(ServerPlayer player) {
         try {
-            boolean needsSlot = hasWheelAnywhere(player);
-            boolean hidden = HIDDEN.getOrDefault(player, false);
-            if (!needsSlot && !hidden) {
-                Multimap<EntityAttribute, EntityAttributeModifier> map = modifier();
-                player.getAttributes().removeModifiers(map); // на случай остатка после возрождения
-                player.getAttributes().addTemporaryModifiers(map);
-                HIDDEN.put(player, true);
-            } else if (needsSlot && hidden) {
-                player.getAttributes().removeModifiers(modifier());
-                HIDDEN.put(player, false);
-            }
+            var inventory = eu.pb4.trinkets.api.TrinketsApi.getAttachment(player).getInventory(SLOT);
+            if (inventory == null) return;
+            boolean hidden = inventory.getSlotCountModifier(HIDE_ID) != null;
+            boolean needed = hasWheelAnywhere(player);
+            if (needed && hidden) inventory.removeSlotCountModifier(HIDE_ID);
+            else if (!needed && !hidden) inventory.addSlotCountModifier(HIDE);
         } catch (RuntimeException e) {
             broken = true;
             MahoragasWheels.LOGGER.error("Не удалось скрыть слот колеса, функция отключена", e);

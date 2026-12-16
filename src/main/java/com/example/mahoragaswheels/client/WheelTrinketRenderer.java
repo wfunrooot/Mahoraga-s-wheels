@@ -2,45 +2,37 @@ package com.example.mahoragaswheels.client;
 
 import com.example.mahoragaswheels.MahoragasWheels;
 import com.example.mahoragaswheels.WheelData;
-import dev.emi.trinkets.api.SlotReference;
-import dev.emi.trinkets.api.client.TrinketRenderer;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.AbstractClientPlayerEntity;
-import net.minecraft.client.render.OverlayTexture;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.entity.model.EntityModel;
-import net.minecraft.client.render.entity.model.PlayerEntityModel;
-import net.minecraft.client.render.model.json.ModelTransformationMode;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.util.math.RotationAxis;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import eu.pb4.trinkets.api.TrinketSlotAccess;
+import eu.pb4.trinkets.api.client.TrinketRenderer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * Рисует колесо-нимб над головой. Пока это плоская модель предмета с толщиной в один пиксель,
  * позже заменим на настоящую 3D-модель из Blockbench.
  */
 public class WheelTrinketRenderer implements TrinketRenderer {
-    @SuppressWarnings("unchecked")
     @Override
-    public void render(ItemStack stack, SlotReference slotReference, EntityModel<? extends LivingEntity> contextModel,
-                       MatrixStack matrices, VertexConsumerProvider vertexConsumers, int light, LivingEntity entity,
-                       float limbAngle, float limbDistance, float tickDelta, float animationProgress,
+    public void submit(ItemStack stack, TrinketSlotAccess slot, EntityModel<? extends LivingEntityRenderState> contextModel,
+                       PoseStack matrices, SubmitNodeCollector collector, int light, LivingEntityRenderState state,
                        float headYaw, float headPitch) {
-        if (!MahoragasWheels.CONFIG.showWheel || entity.isInvisible()) {
-            return;
-        }
-        if (!(contextModel instanceof PlayerEntityModel<?>) || !(entity instanceof AbstractClientPlayerEntity player)) {
-            return;
-        }
-        PlayerEntityModel<AbstractClientPlayerEntity> model = (PlayerEntityModel<AbstractClientPlayerEntity>) contextModel;
-
-        float angle = WheelClientState.currentAngle(entity.getId(), WheelData.getEighths(stack));
+        if (!MahoragasWheels.CONFIG.showWheel || state.isInvisible || !(contextModel instanceof PlayerModel model)
+                || !(state instanceof AvatarRenderState player)) return;
+        float angle = WheelClientState.currentAngle(player.id, WheelData.getEighths(stack));
         float height = MahoragasWheels.CONFIG.wheelHeight;
         float forward = MahoragasWheels.CONFIG.wheelShiftForward;
 
-        matrices.push();
-        boolean bodyHorizontal = player.isInSwimmingPose() || player.isFallFlying();
+        matrices.pushPose();
+        boolean bodyHorizontal = player.isVisuallySwimming || player.isFallFlying;
         if (MahoragasWheels.CONFIG.wheelFollowHeadTilt || bodyHorizontal) {
             // Как у обычных аксессуаров: система координат лица (с наклоном головы).
             // В ней ось Y направлена вниз, поэтому «вверх» это минус.
@@ -48,26 +40,27 @@ public class WheelTrinketRenderer implements TrinketRenderer {
             matrices.translate(0.0F, -height, 0.3F - forward);
         } else {
             // Нимб над центром головы: следуем за её положением, но не наклоняемся вместе с ней.
-            if (player.isInSneakingPose() && !model.riding) {
+            if (player.isCrouching && !player.isPassenger) {
                 matrices.translate(0.0F, 0.25F, 0.0F);
             }
-            matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(headYaw));
-            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(headPitch));
+            matrices.rotate(Axis.YP.rotationDegrees(headYaw));
+            matrices.rotate(Axis.XP.rotationDegrees(headPitch));
             matrices.translate(0.0F, -0.25F, 0.0F);                 // центр головы
-            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-headPitch)); // убираем наклон
+            matrices.rotate(Axis.XP.rotationDegrees(-headPitch)); // убираем наклон
             matrices.translate(0.0F, -height, -forward);            // прямо вверх
         }
 
         matrices.scale(MahoragasWheels.CONFIG.wheelDiameter, MahoragasWheels.CONFIG.wheelDiameter,
                 MahoragasWheels.CONFIG.wheelDiameter);
         // Кладём диск горизонтально, как нимб
-        matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(90.0F));
+        matrices.rotate(Axis.XP.rotationDegrees(90.0F));
         // Вращение вокруг оси диска: по часовой стрелке, если смотреть сверху
         float direction = MahoragasWheels.CONFIG.wheelClockwise ? -1.0F : 1.0F;
-        matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(direction * angle));
+        matrices.rotate(Axis.ZP.rotationDegrees(direction * angle));
 
-        MinecraftClient.getInstance().getItemRenderer().renderItem(stack, ModelTransformationMode.NONE,
-                0xF000F0, OverlayTexture.DEFAULT_UV, matrices, vertexConsumers, entity.getWorld(), entity.getId());
-        matrices.pop();
+        var item = new net.minecraft.client.renderer.item.ItemStackRenderState();
+        Minecraft.getInstance().getItemModelResolver().updateForLiving(item, stack, ItemDisplayContext.NONE, slot.inventory().getAttachment().getEntity());
+        item.submit(matrices, collector, 0xF000F0, OverlayTexture.NO_OVERLAY, state.outlineColor);
+        matrices.popPose();
     }
 }

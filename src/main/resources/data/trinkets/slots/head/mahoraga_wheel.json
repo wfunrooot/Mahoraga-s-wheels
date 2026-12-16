@@ -1,8 +1,12 @@
 {
-  "icon": "mahoragas_wheels:gui/slots/wheel",
+  "icon": "mahoragas_wheels:container/slots/wheel",
   "order": 0,
   "amount": 1,
-  "validator_predicates": ["trinkets:tag"],
-  "quick_move_predicates": ["trinkets:tag"],
+  "validator_predicates": [
+    "trinkets:default"
+  ],
+  "quick_move_predicates": [
+    "trinkets:default"
+  ],
   "drop_rule": "default"
 }
